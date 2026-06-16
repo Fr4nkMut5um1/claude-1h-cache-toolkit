@@ -1,5 +1,9 @@
 # Claude Code 1h Prompt Cache Toolkit
 
+<p align="center">
+  <img src="assets/banner.jpg" alt="Claude Code 1h Cache Toolkit" width="180">
+</p>
+
 > 🌐 **Chinese version (中文): [README.md](README.md)**
 >
 > 🤖 **Installing with AI / Claude Code?** Drag the whole zip into Claude Code and let it read [AGENTS.md](AGENTS.md) — it will do everything automatically.

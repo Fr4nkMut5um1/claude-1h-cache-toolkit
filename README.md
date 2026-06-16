@@ -1,5 +1,9 @@
 # Claude Code 1h 缓存工具包 · 一键开启 1 小时缓存
 
+<p align="center">
+  <img src="assets/banner.jpg" alt="Claude Code 1h Cache Toolkit" width="180">
+</p>
+
 > 🌐 **English version: [README.en.md](README.en.md)**
 >
 > 🤖 **用 AI / Claude Code 自动安装？** 把整个 zip 拖进 Claude Code，让它读 [AGENTS.md](AGENTS.md) 即可全自动完成。
