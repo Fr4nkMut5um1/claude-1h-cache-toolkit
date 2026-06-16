@@ -1,0 +1,8 @@
+{
+  "_comment": "示例 / EXAMPLE ONLY. 展示 env 块该长什么样。不要直接拿去用 —— 把占位符换成你自己的值, 或者直接用安装器自动改你现有的 settings.json。 Shows the shape of the env block. Do NOT use as-is; replace placeholders, or just run the installer which edits your real settings.json safely.",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://your-upstream-here.example.com",
+    "ANTHROPIC_AUTH_TOKEN": "YOUR_TOKEN_HERE",
+    "ENABLE_PROMPT_CACHING_1H": "1"
+  }
+}
