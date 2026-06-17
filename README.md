@@ -4,6 +4,13 @@
   <img src="assets/banner.jpg" alt="Claude Code 1h Cache Toolkit" width="180">
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Angelica-Lin/claude-1h-cache-toolkit?color=blue" alt="License"></a>
+  <a href="https://github.com/Angelica-Lin/claude-1h-cache-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/Angelica-Lin/claude-1h-cache-toolkit" alt="Release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platform">
+  <img src="https://img.shields.io/badge/deps-none-brightgreen" alt="No dependencies">
+</p>
+
 > 🌐 **English version: [README.en.md](README.en.md)**
 >
 > 🤖 **用 AI / Claude Code 自动安装？** 把整个 zip 拖进 Claude Code，让它读 [AGENTS.md](AGENTS.md) 即可全自动完成。
@@ -107,6 +114,28 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 ---
 
+## 常见问题
+
+**Q: 双击 `.bat` 闪一下就关 / 提示"无法加载，因为在此系统上禁止运行脚本"？**
+多数情况下 `.bat` 里的 `-ExecutionPolicy Bypass` 已绕过限制。如果你的电脑被**企业组策略（Group Policy）**强制锁定了执行策略，`Bypass` 也会失效。应对：
+- 在 PowerShell 里直接跑（把脚本内容当命令喂进去，绕过文件执行策略）：
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "& { . '完整路径\install-windows.ps1' -Action install }"
+  ```
+- 或：本工具只是往 `~/.claude/settings.json` 的 `env` 块加一行 `"ENABLE_PROMPT_CACHING_1H": "1"`，你也可以**手动**用记事本加这一行（参考 `example-settings.json`）。
+- 公司电脑若彻底锁死，联系 IT 或换台个人电脑。
+
+**Q: 改完没生效？**
+`setx` / 环境变量只对**之后新启动**的进程生效。CLI 要**新开终端**；桌面版要**完全退出再重开**（不是只关窗口）。
+
+**Q: 运行 `node verify-1h-cache.js` 报端口被占用？**
+换个端口：`CACHE_TEST_PORT=8799 node verify-1h-cache.js`，对应请求里的 `127.0.0.1:8799` 也跟着改。
+
+**Q: 设了却还是 5 分钟？**
+检查是否同时设了 `FORCE_PROMPT_CACHING_5M`（它优先级最高、会压制 1h）——用菜单 `4) Force-5m` 关掉。另外确认你的上游是否真的遵守 `ttl`（见下方「诚实的话」）。
+
+---
+
 ## 其他相关变量
 
 本工具默认只动 `ENABLE_PROMPT_CACHING_1H`。以下供了解：
@@ -133,6 +162,8 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 | `AGENTS.md` | 给 AI agent 看的自动执行指令 |
 | `README.md` | 本文件（中文） |
 | `README.en.md` | 英文版 |
+| `CHANGELOG.md` | 版本变更记录 |
+| `assets/banner.jpg` | 展示图 |
 
 ---
 

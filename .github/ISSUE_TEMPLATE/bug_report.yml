@@ -1,0 +1,68 @@
+name: Bug 报告 / Bug report
+description: 安装或使用中遇到问题 / Something went wrong installing or using the toolkit
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量填全下面的信息，能帮我更快定位。
+        Thanks! Filling in the details below helps a lot.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统 / Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+
+  - type: dropdown
+    id: how
+    attributes:
+      label: 怎么运行的 / How did you run it
+      options:
+        - 双击 install-windows.bat / Double-clicked install-windows.bat
+        - PowerShell 命令 / PowerShell command
+        - ./install-mac-linux.sh（菜单 / menu）
+        - 非交互子命令 / non-interactive (-Action / install ...)
+        - 让 AI agent 按 AGENTS.md 自动装 / via AI agent + AGENTS.md
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么 / What happened
+      description: 你做了什么、期望什么、实际看到什么。/ What you did, expected, and actually saw.
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: 完整报错 / 输出 / Full error or output
+      description: 把终端里看到的内容原样贴上（**先删掉里面的 token/密钥**）。/ Paste the terminal output verbatim (**remove any token/secret first**).
+      render: shell
+
+  - type: input
+    id: cc-version
+    attributes:
+      label: Claude Code 版本 / version
+      description: "运行 `claude --version` 的结果 / output of `claude --version`"
+
+  - type: input
+    id: upstream
+    attributes:
+      label: 上游类型 / Upstream
+      description: "官方 API / Bedrock / Vertex / 第三方中转站（**不要贴 token 或真实地址**）。/ Official API / Bedrock / Vertex / a third-party relay (**do NOT paste tokens or real URLs**)."
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认 / Confirm
+      options:
+        - label: 我已删除粘贴内容里的任何 token / 密钥。/ I removed any token/secret from what I pasted.
+          required: true

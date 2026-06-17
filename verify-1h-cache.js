@@ -75,5 +75,16 @@ const server = http.createServer((req, res) => {
   });
 });
 
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error('ERROR: port ' + PORT + ' is already in use.');
+    console.error('端口 ' + PORT + ' 已被占用。换个端口重试 / try another port:');
+    console.error('  CACHE_TEST_PORT=8799 node verify-1h-cache.js');
+  } else {
+    console.error('server error: ' + err.message);
+  }
+  process.exit(1);
+});
+
 server.listen(PORT, '127.0.0.1', () =>
   console.log('proxy listening on http://127.0.0.1:' + PORT + '  ->  ' + UPSTREAM));

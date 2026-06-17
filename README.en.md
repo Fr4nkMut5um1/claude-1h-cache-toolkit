@@ -4,6 +4,13 @@
   <img src="assets/banner.jpg" alt="Claude Code 1h Cache Toolkit" width="180">
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Angelica-Lin/claude-1h-cache-toolkit?color=blue" alt="License"></a>
+  <a href="https://github.com/Angelica-Lin/claude-1h-cache-toolkit/releases/latest"><img src="https://img.shields.io/github/v/release/Angelica-Lin/claude-1h-cache-toolkit" alt="Release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platform">
+  <img src="https://img.shields.io/badge/deps-none-brightgreen" alt="No dependencies">
+</p>
+
 > 🌐 **Chinese version (中文): [README.md](README.md)**
 >
 > 🤖 **Installing with AI / Claude Code?** Drag the whole zip into Claude Code and let it read [AGENTS.md](AGENTS.md) — it will do everything automatically.
@@ -107,6 +114,28 @@ Run the installer → choose `3) Rollback`. It removes the key from `settings.js
 
 ---
 
+## FAQ
+
+**Q: Double-clicking the `.bat` flashes and closes / says "running scripts is disabled on this system"?**
+In most cases the `-ExecutionPolicy Bypass` inside the `.bat` already gets around this. If your machine has the execution policy locked by **enterprise Group Policy**, `Bypass` won't override it. Workarounds:
+- Run it directly in PowerShell (feeds the script as a command, bypassing per-file policy):
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "& { . 'FULL\PATH\install-windows.ps1' -Action install }"
+  ```
+- Or: this tool just adds one line `"ENABLE_PROMPT_CACHING_1H": "1"` to the `env` block of `~/.claude/settings.json` — you can add it **by hand** in a text editor (see `example-settings.json`).
+- If a corporate machine is fully locked down, ask your IT or use a personal machine.
+
+**Q: No effect after running?**
+`setx` / env vars only apply to **newly started** processes. For the CLI, open a **new terminal**; for the desktop app, **fully quit and reopen** (not just close the window).
+
+**Q: `node verify-1h-cache.js` says the port is in use?**
+Use another port: `CACHE_TEST_PORT=8799 node verify-1h-cache.js`, and change `127.0.0.1:8799` in the request accordingly.
+
+**Q: Set it but still getting 5 minutes?**
+Check whether `FORCE_PROMPT_CACHING_5M` is also set (it has top priority and overrides 1h) — turn it off via menu `4) Force-5m`. Also confirm your upstream actually honors `ttl` (see "One honest caveat" above).
+
+---
+
 ## Other related variables
 
 This tool only touches `ENABLE_PROMPT_CACHING_1H` by default. For reference:
@@ -133,6 +162,8 @@ Truthy values (lowercased, trimmed): `1` / `true` / `yes` / `on`. This tool writ
 | `AGENTS.md` | Auto-execution instructions for AI agents |
 | `README.en.md` | This file (English) |
 | `README.md` | Chinese version |
+| `CHANGELOG.md` | Version history |
+| `assets/banner.jpg` | Banner image |
 
 ---
 
