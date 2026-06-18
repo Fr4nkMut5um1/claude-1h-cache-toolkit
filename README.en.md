@@ -91,6 +91,22 @@ Then type `1`. JSON is edited with the system `python3` (falls back to `perl` if
 
 ---
 
+## Fine-grained install (v1.1.0+, advanced)
+
+If you'd rather **not touch both layers** — e.g. you don't want to pollute user env vars, your `settings.json` lives on a synced drive, or company policy forbids changing user env — v1.1.0 adds finer options to the menu:
+
+| Option | Touches | Affects | Use when |
+|---|---|---|---|
+| `1) Install (both)` | settings.json **+** user env vars / shell rc | Desktop + terminal | **Default, recommended** — belt and suspenders |
+| `2) Install settings.json only` | settings.json only | Desktop (CLI usually reads it too) | Don't want to touch user env |
+| `3) Install user env vars only` (Windows)<br>`3) Install shell rc only` (Mac/Linux) | User env vars / shell rc only | Terminal-launched Claude Code only | Don't want to touch settings.json |
+
+Rollback mirrors this (`5/6/7`); Force-5m moves to `8`. Non-interactive: `-Action install-settings` / `install-env` / `rollback-settings` / `rollback-env` (Windows), or the same names as subcommands (Mac/Linux).
+
+**Option 1 is still recommended** unless you have a specific reason to pick another.
+
+---
+
 ## Verify
 
 **Option A (recommended, zero deps):**
@@ -110,7 +126,9 @@ If the proxy prints `1h PRESENT ✅`, you're confirmed. A `401` is normal (token
 
 ## Rollback
 
-Run the installer → choose `3) Rollback`. It removes the key from `settings.json` and clears the env var / shell rc line. Every write is preceded by an automatic backup `settings.json.bak.<timestamp>`.
+Run the installer → choose `5) Rollback (both)` (was `3` in v1.0.0). It removes the key from `settings.json` and clears the env var / shell rc line. Every write is preceded by an automatic backup `settings.json.bak.<timestamp>`.
+
+Want to undo only one layer? Pick `6) Rollback settings.json only` or `7) Rollback user env vars only` (Mac/Linux: `Rollback shell rc only`).
 
 ---
 
@@ -132,7 +150,7 @@ In most cases the `-ExecutionPolicy Bypass` inside the `.bat` already gets aroun
 Use another port: `CACHE_TEST_PORT=8799 node verify-1h-cache.js`, and change `127.0.0.1:8799` in the request accordingly.
 
 **Q: Set it but still getting 5 minutes?**
-Check whether `FORCE_PROMPT_CACHING_5M` is also set (it has top priority and overrides 1h) — turn it off via menu `4) Force-5m`. Also confirm your upstream actually honors `ttl` (see "One honest caveat" above).
+Check whether `FORCE_PROMPT_CACHING_5M` is also set (it has top priority and overrides 1h) — turn it off via menu `8) Force-5m` (was `4` in v1.0.0). Also confirm your upstream actually honors `ttl` (see "One honest caveat" above).
 
 ---
 
@@ -142,7 +160,7 @@ This tool only touches `ENABLE_PROMPT_CACHING_1H` by default. For reference:
 
 | Variable | Effect |
 |---|---|
-| `FORCE_PROMPT_CACHING_5M` | Forces 5m, **overrides** 1h (highest priority). Toggle via menu `4) Force-5m` for A/B testing. |
+| `FORCE_PROMPT_CACHING_5M` | Forces 5m, **overrides** 1h (highest priority). Toggle via menu `8) Force-5m` for A/B testing. |
 | `DISABLE_PROMPT_CACHING` | Disable caching entirely |
 | `DISABLE_PROMPT_CACHING_HAIKU` / `_SONNET` / `_OPUS` / `_FABLE` | Disable caching for that model only |
 
@@ -179,6 +197,7 @@ Truthy values (lowercased, trimmed): `1` / `true` / `yes` / `on`. This tool writ
 
 ## Changelog
 
+- **v1.1.0** (2026-06-18) — Fine-grained install/rollback (settings-only / env-only), plain-English sub-lines on every menu item, Status verdicts now include a "what this means" follow-up, unified restart guidance. Force-5m moves to `[8]`. See [CHANGELOG](CHANGELOG.md).
 - **v1.0.0** (2026-06-16) — Initial release. Windows (`.bat`+`.ps1`), macOS/Linux (`.sh`, python3 primary + perl fallback), optional Node verify proxy, separate CN/EN READMEs.
 
 References:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 #  Claude Code 1h Prompt Cache Toolkit  -  macOS / Linux installer
-#  v1.0.0
+#  v1.1.0
 #
 #  让 Claude Code 把 prompt 缓存 TTL 从默认 5 分钟改成 1 小时。
 #  Enable 1-hour prompt cache TTL for Claude Code (default is 5 minutes).
@@ -11,11 +11,21 @@
 #       (Claude Code 启动时把它合并进 process.env, CLI 和桌面版都生效)
 #    2) 同时往 shell rc 追加 export 做兜底 (仅覆盖终端启动的进程)
 #
+#    v1.1.0 新增: 细粒度选项 (settings-only / shell-rc-only).
+#    v1.1.0 adds fine-grained options: settings-only or shell-rc-only.
+#
 #  用法 / Usage:
 #    chmod +x install-mac-linux.sh
 #    ./install-mac-linux.sh
-#    非交互 / non-interactive (for AI agents):
-#      ./install-mac-linux.sh install      (or: status | rollback | force5m)
+#    非交互 / non-interactive:
+#      ./install-mac-linux.sh install              (两层 / both)
+#      ./install-mac-linux.sh install-settings     (只 settings.json)
+#      ./install-mac-linux.sh install-env          (只 shell rc)
+#      ./install-mac-linux.sh status
+#      ./install-mac-linux.sh rollback             (两层 / both)
+#      ./install-mac-linux.sh rollback-settings
+#      ./install-mac-linux.sh rollback-env
+#      ./install-mac-linux.sh force5m              (开关强制 5 分钟)
 #    测试 / testing:  CLAUDE_CONFIG_DIR=$(mktemp -d) ./install-mac-linux.sh
 #
 #  不需要 root, 不需要 Node.js。改 JSON 用 python3 (perl 兜底)。
@@ -24,7 +34,7 @@
 
 set -u
 
-VERSION="v1.0.0"
+VERSION="v1.1.0"
 VAR_1H="ENABLE_PROMPT_CACHING_1H"
 VAR_5M="FORCE_PROMPT_CACHING_5M"
 MARKER="# claude-1h-cache-toolkit"
@@ -52,8 +62,7 @@ detect_json_tool() {
     fi
 }
 
-# --- 用 python3 设置/删除 env 键 (原子写, 坏 JSON 中止) ---
-py_set() {  # path key value
+py_set() {
     python3 - "$1" "$2" "$3" <<'PYEOF'
 import sys, json, os
 path, key, value = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -76,7 +85,7 @@ with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
 os.replace(tmp, path)
 PYEOF
 }
-py_del() {  # path key
+py_del() {
     python3 - "$1" "$2" <<'PYEOF'
 import sys, json, os
 path, key = sys.argv[1], sys.argv[2]
@@ -95,7 +104,7 @@ with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
 os.replace(tmp, path)
 PYEOF
 }
-py_get() {  # path key  -> prints value or nothing
+py_get() {
     python3 - "$1" "$2" <<'PYEOF' 2>/dev/null
 import sys, json
 path, key = sys.argv[1], sys.argv[2]
@@ -109,10 +118,8 @@ except Exception:
 PYEOF
 }
 
-# --- perl 兜底 (受限, 会警告) / perl fallback (limited, warns) ---
-perl_set() {  # path key value
+perl_set() {
     echo "[WARN] 未装 python3, 使用 perl 兜底 (较不稳)。强烈建议装 python3 后重跑。" >&2
-    echo "       python3 not found; using perl fallback. Install python3 and re-run." >&2
     local path="$1" key="$2" val="$3" tmp
     tmp="${path}.tmp.$$"
     [ -s "$path" ] || echo '{}' > "$path"
@@ -126,7 +133,7 @@ perl_set() {  # path key value
         }
     ' "$path" > "$tmp" && mv "$tmp" "$path" || { rm -f "$tmp"; echo "[ERROR] perl 编辑失败, 原文件未动。" >&2; exit 1; }
 }
-perl_del() {  # path key
+perl_del() {
     local path="$1" key="$2" tmp
     [ -f "$path" ] || return 0
     tmp="${path}.tmp.$$"
@@ -137,24 +144,20 @@ perl_del() {  # path key
     ' "$path" > "$tmp" && mv "$tmp" "$path" || { rm -f "$tmp"; echo "[ERROR] perl 删除失败。" >&2; exit 1; }
 }
 
-# --- 校验 JSON / validate ---
-validate_json() {  # path  -> exit 1 if invalid
+validate_json() {
     [ -f "$SETTINGS" ] || return 0
     if [ ! -s "$SETTINGS" ]; then
         echo "[ERROR] $SETTINGS 存在但为空, 已中止。" >&2
-        echo "        File exists but is empty. Aborting." >&2
         exit 1
     fi
     if [ "$JSON_TOOL" = "python3" ]; then
         if ! python3 -c "import json,sys; json.load(open(sys.argv[1], encoding='utf-8'))" "$SETTINGS" 2>/dev/null; then
             echo "[ERROR] $SETTINGS 不是合法 JSON, 已中止 (绝不覆盖)。" >&2
-            echo "        Not valid JSON. Aborting (never overwrites a corrupt file)." >&2
             exit 1
         fi
     fi
 }
 
-# --- 备份 / backup ---
 backup_settings() {
     [ -f "$SETTINGS" ] || return 0
     local bak="${SETTINGS}.bak.$(date +%Y%m%d_%H%M%S)"
@@ -171,7 +174,7 @@ set_key()  { if [ "$JSON_TOOL" = "python3" ]; then py_set "$SETTINGS" "$1" "$2" 
 del_key()  { if [ "$JSON_TOOL" = "python3" ]; then py_del "$SETTINGS" "$1" || { echo "[ERROR] JSON 删除失败, 已中止。" >&2; exit 1; }; else perl_del "$SETTINGS" "$1"; fi; }
 get_key()  { if [ "$JSON_TOOL" = "python3" ]; then py_get "$SETTINGS" "$1"; fi; }
 
-# --- shell rc 追加/清理 / append/remove export in shell rc ---
+# --- shell rc 追加/清理 ---
 rc_files() {
     for f in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
         [ -f "$f" ] && echo "$f"
@@ -193,30 +196,35 @@ append_rc() {
 $(rc_files)
 EOF
     if [ "$touched" = "0" ] && [ -z "$(rc_files)" ]; then
-        # 一个 rc 都没有: 创建 ~/.profile
         printf '%s\n%s\n' "$MARKER" "export $VAR_1H=\"1\"" >> "$HOME/.profile"
         echo "[OK] 已创建并写入 / created: $HOME/.profile"
     fi
 }
 remove_rc() {
+    local touched=0
     while IFS= read -r rc; do
         [ -z "$rc" ] && continue
         if grep -q "$VAR_1H" "$rc" 2>/dev/null; then
-            # 删 marker 行 + 紧随的 export 行
             local tmp="${rc}.tmp.$$"
             grep -v "$MARKER" "$rc" | grep -v "export $VAR_1H=" > "$tmp" && mv "$tmp" "$rc"
             echo "[OK] 已从 $rc 清除。"
+            touched=1
         fi
     done <<EOF
 $(rc_files)
 EOF
+    if [ "$touched" = "0" ]; then
+        echo "[--] 没有在任何 shell rc 里找到本工具的内容, 无需处理。"
+    fi
 }
 
 show_next_steps() {
     echo ""
     echo "下一步 / NEXT STEPS:"
-    echo "  CLI:     source ~/.zshrc (或 ~/.bashrc), 或新开一个终端。"
-    echo "           source your rc file, or open a NEW terminal."
+    echo "  即便本次只改了一层, 也建议两边都重启一次, 避免遗留进程读到旧值。"
+    echo "  Even if you only touched one layer, restart BOTH to avoid stale processes."
+    echo "  CLI:     source ~/.zshrc (或 ~/.bashrc), 或新开一个终端 (建议把开着的终端都关一遍)。"
+    echo "           source your rc file, or open a NEW terminal (close existing ones too if possible)."
     echo "  桌面版:  完全退出 Claude 桌面版再重开 (它不读 shell rc, 靠 settings.json)。"
     echo "  Desktop: Fully quit & reopen the app (it reads settings.json, not shell rc)."
 }
@@ -228,36 +236,29 @@ show_caveat() {
     echo "  This only makes Claude Code SEND ttl:\"1h\"; whether it's honored depends on"
     echo "  your upstream (official API yes; third-party relays: check their docs)."
 }
-
-# ============================ 动作 / ACTIONS ============================
-
-do_install() {
+show_rollback_tail() {
     echo ""
-    echo ">>> 开启 1 小时缓存 / Enabling 1-hour cache ..."
+    echo "回滚完成。source rc 或新开终端 / 重启桌面版 后生效。"
+    echo "Rollback done. Re-source your rc or open a new terminal / restart the app."
+}
+
+# ============================ 共用 / shared ============================
+write_settings_keys() {
     detect_json_tool
     ensure_file
     validate_json
-    backup_settings
     set_key "$VAR_1H" "1"
-    # 移除会压制 1h 的 5m 项
     if [ -n "$(get_key "$VAR_5M")" ]; then
         del_key "$VAR_5M"
         echo "[INFO] 已从 settings.json 移除 $VAR_5M (它会压制 1h)。"
     fi
-    echo "[OK] settings.json 已更新 / updated."
-    append_rc
-    show_next_steps
-    show_caveat
+    echo "[OK] settings.json 已更新 / updated ($VAR_1H = 1)。"
 }
-
-do_rollback() {
-    echo ""
-    echo ">>> 回滚 / Rolling back ..."
+remove_settings_keys() {
     detect_json_tool
     if [ -f "$SETTINGS" ]; then
         validate_json
         if [ -n "$(get_key "$VAR_1H")" ]; then
-            backup_settings
             del_key "$VAR_1H"
             echo "[OK] 已从 settings.json 删除 $VAR_1H。"
         else
@@ -266,10 +267,63 @@ do_rollback() {
     else
         echo "[--] settings.json 不存在。"
     fi
-    remove_rc
+}
+
+# ============================ 动作 / ACTIONS ============================
+
+do_install() {
     echo ""
-    echo "回滚完成。source rc 或新开终端 / 重启桌面版 后生效。"
-    echo "Rollback done. Re-source your rc or open a new terminal / restart the app."
+    echo ">>> 开启 1h 缓存 (两层都写) / Enabling 1h (both layers) ..."
+    backup_settings
+    write_settings_keys
+    append_rc
+    show_next_steps
+    show_caveat
+}
+do_install_settings() {
+    echo ""
+    echo ">>> 仅写 settings.json / Writing settings.json only ..."
+    backup_settings
+    write_settings_keys
+    echo "[--] 跳过 shell rc (本次只改 settings.json)。"
+    echo "     shell rc skipped (settings.json only this run)."
+    show_next_steps
+    show_caveat
+}
+do_install_env() {
+    echo ""
+    echo ">>> 仅追加 shell rc 的 export / Appending shell rc exports only ..."
+    echo "[--] 跳过 settings.json (本次只改 shell rc)。"
+    echo "     settings.json skipped (shell rc only this run)."
+    append_rc
+    show_next_steps
+    show_caveat
+}
+
+do_rollback() {
+    echo ""
+    echo ">>> 回滚 (两层都撤) / Rolling back (both layers) ..."
+    if [ -f "$SETTINGS" ]; then backup_settings; fi
+    remove_settings_keys
+    remove_rc
+    show_rollback_tail
+}
+do_rollback_settings() {
+    echo ""
+    echo ">>> 回滚 settings.json / Rolling back settings.json ..."
+    if [ -f "$SETTINGS" ]; then backup_settings; fi
+    remove_settings_keys
+    echo "[--] 跳过 shell rc (本次只回滚 settings.json)。"
+    echo "     shell rc left as-is (settings.json only this run)."
+    show_rollback_tail
+}
+do_rollback_env() {
+    echo ""
+    echo ">>> 回滚 shell rc 的 export / Rolling back shell rc exports ..."
+    echo "[--] 跳过 settings.json (本次只回滚 shell rc)。"
+    echo "     settings.json left as-is (shell rc only this run)."
+    remove_rc
+    show_rollback_tail
 }
 
 do_status() {
@@ -283,20 +337,46 @@ do_status() {
         echo "  $VAR_5M  = ${s5:-(未设/not set)}"
     else
         echo "  (文件不存在 / file does not exist)"
+        s1=""; s5=""
     fi
+    echo ""
+    echo "--- shell rc 是否含本工具 marker / shell rc has marker? ---"
+    local rc_hit=0
+    while IFS= read -r rc; do
+        [ -z "$rc" ] && continue
+        if grep -q "$MARKER" "$rc" 2>/dev/null; then
+            echo "  [Y] $rc"
+            rc_hit=1
+        fi
+    done <<EOF
+$(rc_files)
+EOF
+    [ "$rc_hit" = "0" ] && echo "  (没找到 / not found in any rc)"
     echo ""
     echo "--- 当前 shell 环境 / current shell env ---"
     echo "  $VAR_1H = ${ENABLE_PROMPT_CACHING_1H:-(未设/not set)}"
     echo "  $VAR_5M  = ${FORCE_PROMPT_CACHING_5M:-(未设/not set)}"
-    echo "  (注: 这只反映当前终端; 桌面版以 settings.json 为准)"
+    echo "  (注: 这反映的是当前终端; 桌面版以 settings.json 为准)"
     echo ""
-    if [ "${s1:-}" = "1" ]; then
-        echo "判定 / VERDICT: settings.json 已启用 1h / 1h enabled in settings.json (ACTIVE)。"
+    local s1_on=0
+    [ "${s1:-}" = "1" ] && s1_on=1
+    if [ "$s1_on" = "1" ]; then
+        echo "判定 / VERDICT: settings.json 已启用 1h / ACTIVE (settings.json)。"
+        echo "    含义: 桌面版应已 1h; CLI 也会读 settings.json, 通常照样 1h。"
+        echo "    Meaning: desktop should be 1h; CLI also reads settings.json, so it likely is 1h too."
+    elif [ "$rc_hit" = "1" ]; then
+        echo "判定 / VERDICT: settings.json 未启用, 但 shell rc 已写 / PARTIAL (shell rc only)。"
+        echo "    含义: 从终端启动的 Claude Code 应已 1h; 桌面版不读 shell rc, 仍是 5 分钟。建议补 settings.json。"
+        echo "    Meaning: terminal-launched Claude Code should be 1h; the desktop app doesn't read shell rc, so it stays at 5min. Add settings.json too."
     else
-        echo "判定 / VERDICT: settings.json 未启用 1h / NOT enabled。"
+        echo "判定 / VERDICT: 未启用 / NOT enabled。"
+        echo "    含义: 两层都没设, 缓存 TTL 仍是默认 5 分钟。运行 Install 即可。"
+        echo "    Meaning: neither layer is set; cache TTL stays at the default 5 minutes. Run Install to fix."
     fi
     if [ -n "${s5:-}" ]; then
-        echo "注意 / NOTE: $VAR_5M 已设, 会强制回退 5 分钟! 用菜单 4 关闭。"
+        echo ""
+        echo "注意 / NOTE: $VAR_5M 已设, 会强制回退到 5 分钟! 用菜单 8 关闭。"
+        echo "    Use menu 8 (Force-5m) to turn it off."
     fi
 }
 
@@ -318,16 +398,18 @@ do_toggle5m() {
 }
 
 # 非交互模式 / Non-interactive (AI agent) dispatch
-# 传了参数就直接执行对应动作后退出, 不进菜单 (供 AGENTS.md / 自动化调用)
-# 用法 / usage: ./install-mac-linux.sh [install|status|rollback|force5m]
 if [ $# -gt 0 ]; then
     case "$1" in
-        install)  do_install  ;;
-        status)   do_status   ;;
-        rollback) do_rollback ;;
-        force5m)  do_toggle5m ;;
+        install)            do_install            ;;
+        install-settings)   do_install_settings   ;;
+        install-env)        do_install_env        ;;
+        status)             do_status             ;;
+        rollback)           do_rollback           ;;
+        rollback-settings)  do_rollback_settings  ;;
+        rollback-env)       do_rollback_env       ;;
+        force5m)            do_toggle5m           ;;
         *) echo "[ERROR] 未知动作 / Unknown action: $1" >&2
-           echo "Usage: $0 [install|status|rollback|force5m]" >&2
+           echo "Usage: $0 [install|install-settings|install-env|status|rollback|rollback-settings|rollback-env|force5m]" >&2
            exit 1 ;;
     esac
     exit 0
@@ -341,11 +423,39 @@ menu() {
     echo "=================================================="
     echo " 配置文件 / config: $SETTINGS"
     echo ""
-    echo "  1) Install   开启 1h 缓存 / enable 1-hour caching"
-    echo "  2) Status    查看状态 / show current state"
-    echo "  3) Rollback  撤销 / remove the 1h setting"
-    echo "  4) Force-5m  开关强制5分钟 / toggle FORCE_PROMPT_CACHING_5M"
-    echo "  q) Quit      退出"
+    echo "  1) Install (both)                两层都写 (推荐)"
+    echo "     -> 一键搞定, 桌面版和终端两边都用 1h 缓存"
+    echo "     -> One-click: enable 1h cache for both desktop and terminal."
+    echo ""
+    echo "  2) Install settings.json only    只写 settings.json"
+    echo "     -> 只让桌面版的 Claude Code 用 1h, 不动 shell rc"
+    echo "     -> Enable 1h for desktop Claude only; leave shell rc alone."
+    echo ""
+    echo "  3) Install shell rc only         只追加 shell rc 的 export"
+    echo "     -> 只让从终端启动的 Claude Code 用 1h, 不改配置文件"
+    echo "     -> Enable 1h for terminal-launched Claude only; don't touch the config."
+    echo ""
+    echo "  4) Status                        查看当前状态"
+    echo "     -> 看现在是不是 1h, 哪一层启用了"
+    echo "     -> Check whether 1h is on and which layer enabled it."
+    echo ""
+    echo "  5) Rollback (both)               两层都回滚 (回到默认 5 分钟)"
+    echo "     -> 一键还原, 把所有改动撤掉, 回到默认 5 分钟"
+    echo "     -> One-click revert: undo everything, back to the default 5 minutes."
+    echo ""
+    echo "  6) Rollback settings.json only   只回滚 settings.json"
+    echo "     -> 只撤掉对桌面版的 1h, shell rc 保留"
+    echo "     -> Undo the desktop 1h only; keep shell rc as it is."
+    echo ""
+    echo "  7) Rollback shell rc only        只回滚 shell rc"
+    echo "     -> 只撤掉对终端的 1h, 配置文件保留"
+    echo "     -> Undo the terminal 1h only; keep the config file as it is."
+    echo ""
+    echo "  8) Force-5m                      开关强制 5 分钟 (对比测试)"
+    echo "     -> 进阶: 强行把 TTL 拉回 5 分钟做对比, 不影响 1h 配置本身"
+    echo "     -> Advanced: force TTL back to 5min for A/B testing; doesn't undo your 1h config."
+    echo ""
+    echo "  q) Quit                          退出"
     echo ""
 }
 
@@ -355,9 +465,13 @@ while true; do
     read -r choice || break
     case "$(printf '%s' "$choice" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
         1) do_install ;;
-        2) do_status ;;
-        3) do_rollback ;;
-        4) do_toggle5m ;;
+        2) do_install_settings ;;
+        3) do_install_env ;;
+        4) do_status ;;
+        5) do_rollback ;;
+        6) do_rollback_settings ;;
+        7) do_rollback_env ;;
+        8) do_toggle5m ;;
         q) echo "再见 / Bye."; break ;;
         *) echo "无效选择 / invalid choice: $choice" ;;
     esac

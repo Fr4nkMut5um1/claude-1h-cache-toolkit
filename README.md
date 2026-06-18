@@ -91,6 +91,22 @@ chmod +x install-mac-linux.sh
 
 ---
 
+## 细粒度安装（v1.1.0+，进阶选项）
+
+如果你**不想两层都改**——比如担心污染用户环境变量、`settings.json` 在同步盘上、或公司策略禁止改用户环境——v1.1.0 起菜单里多了细粒度选项：
+
+| 选项 | 改什么 | 影响范围 | 典型场景 |
+|---|---|---|---|
+| `1) Install (both)` | settings.json **+** 用户环境变量 / shell rc | 桌面版 + 终端 | **默认推荐**，互为兜底 |
+| `2) Install settings.json only` | 只改 settings.json | 桌面版（CLI 通常也会读到） | 不想动用户环境变量 |
+| `3) Install user env vars only`（Windows）<br>`3) Install shell rc only`（Mac/Linux）| 只写用户环境变量 / 追加 shell rc | 只对终端启动的 Claude Code 生效 | 不想动 settings.json |
+
+回滚同理（`5/6/7`）；Force-5m 顺移到 `8`。非交互调用：`-Action install-settings` / `install-env` / `rollback-settings` / `rollback-env`（Windows），或同名子命令（Mac/Linux）。
+
+**仍然推荐 1（两层都写）**——除非你明确知道为什么要选别的。
+
+---
+
 ## 验证是否生效
 
 **方法一（推荐，零依赖）：**
@@ -110,7 +126,9 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 ## 回滚
 
-运行安装器 → 选 `3) Rollback`。它会从 `settings.json` 删掉那行键，并清掉环境变量 / shell rc 里的对应行。每次写入前都会自动备份 `settings.json.bak.<时间戳>`。
+运行安装器 → 选 `5) Rollback (both)`（v1.0.0 时是 `3`）。它会从 `settings.json` 删掉那行键，并清掉环境变量 / shell rc 里的对应行。每次写入前都会自动备份 `settings.json.bak.<时间戳>`。
+
+只想撤掉其中一层？选 `6) Rollback settings.json only` 或 `7) Rollback user env vars only`（Mac/Linux 是 `Rollback shell rc only`）。
 
 ---
 
@@ -132,7 +150,7 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 换个端口：`CACHE_TEST_PORT=8799 node verify-1h-cache.js`，对应请求里的 `127.0.0.1:8799` 也跟着改。
 
 **Q: 设了却还是 5 分钟？**
-检查是否同时设了 `FORCE_PROMPT_CACHING_5M`（它优先级最高、会压制 1h）——用菜单 `4) Force-5m` 关掉。另外确认你的上游是否真的遵守 `ttl`（见下方「诚实的话」）。
+检查是否同时设了 `FORCE_PROMPT_CACHING_5M`（它优先级最高、会压制 1h）——用菜单 `8) Force-5m` 关掉（v1.0.0 时是 `4`）。另外确认你的上游是否真的遵守 `ttl`（见下方「诚实的话」）。
 
 ---
 
@@ -142,7 +160,7 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 | 变量 | 作用 |
 |---|---|
-| `FORCE_PROMPT_CACHING_5M` | 强制回退 5 分钟，**覆盖** 1h（优先级最高）。菜单 `4) Force-5m` 可切换，用于对比测试。 |
+| `FORCE_PROMPT_CACHING_5M` | 强制回退 5 分钟，**覆盖** 1h（优先级最高）。菜单 `8) Force-5m` 可切换，用于对比测试。 |
 | `DISABLE_PROMPT_CACHING` | 完全关闭缓存 |
 | `DISABLE_PROMPT_CACHING_HAIKU` / `_SONNET` / `_OPUS` / `_FABLE` | 仅对某个模型关闭缓存 |
 
@@ -179,6 +197,7 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 ## 版本
 
+- **v1.1.0**（2026-06-18）—— 细粒度安装/回滚（settings-only / env-only），菜单增加白话副文案，Status 判定附"含义"行，重启提示统一加强。Force-5m 顺移到 [8]。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.0.0**（2026-06-16）—— 首发。Windows（`.bat`+`.ps1`）、macOS/Linux（`.sh`，python3 主、perl 兜底）、可选 Node 验证代理、中英双版 README。
 
 参考：
