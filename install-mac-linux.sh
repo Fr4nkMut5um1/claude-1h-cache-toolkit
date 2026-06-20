@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 #  Claude Code Cache Toolkit  -  macOS / Linux installer
-#  v1.2.1
+#  v1.2.2
 #
 #  一键开启 1 小时 prompt 缓存 + 保护缓存不脱靶 (A 类 prefix 失配防护)。
 #  One-click: enable 1-hour prompt caching AND protect the cache from being
@@ -41,7 +41,7 @@
 
 set -u
 
-VERSION="v1.2.1"
+VERSION="v1.2.2"
 VAR_1H="ENABLE_PROMPT_CACHING_1H"
 VAR_5M="FORCE_PROMPT_CACHING_5M"
 MARKER="# claude-1h-cache-toolkit"
@@ -59,11 +59,13 @@ SETTINGS="$CONFIG_DIR/settings.json"
 HOOKS_DIR="$CONFIG_DIR/hooks"
 HOOK_DEST="$HOOKS_DIR/$HOOK_NAME"
 GLOBAL_CLAUDE_MD="$CONFIG_DIR/CLAUDE.md"
-FREEZE_START="<!-- CACHE-STABILITY-GUARD START -->"
+# marker: START 行带 variant 标识 (full | no-mcp); END 不变。两变体共用同一对 marker。
+FREEZE_START_PREFIX="<!-- CACHE-STABILITY-GUARD START"   # 后接 ' variant=xxx -->'
 FREEZE_END="<!-- CACHE-STABILITY-GUARD END -->"
+freeze_start_line() { printf '%s variant=%s -->' "$FREEZE_START_PREFIX" "${1:-full}"; }
 
-# 缓存稳定冻结块正文（与 example-CLAUDE-block.md / install-windows.ps1 逐字一致）
-freeze_block_text() {
+# 全量正文（与 example-CLAUDE-block.md / install-windows.ps1 逐字一致）
+freeze_block_full() {
 cat <<'FREEZE_EOF'
 # 缓存稳定规则（A 类 prefix 失配防护 · 冻结区，勿中途改本文件）
 
@@ -90,6 +92,21 @@ cat <<'FREEZE_EOF'
 - 原因：缓存断点只向前找 20 个 content block，单 turn 超了就够不着上一轮缓存 → 静默 miss。
 - 多用子 agent / fork 复用父缓存，而非在主线程一轮内塞满工具调用，也别中途切模型路由。
 FREEZE_EOF
+}
+
+# 按 variant 返回正文: full=全量; no-mcp=裁掉「## 冻结 MCP」那一节(到下一个 '## ' 标题前)
+freeze_block_body() {
+    local variant="${1:-full}"
+    if [ "$variant" != "no-mcp" ]; then
+        freeze_block_full
+        return
+    fi
+    # awk: 遇到 '## 冻结 MCP' 开始跳过, 到下一个 '## ' 标题恢复; 末尾折叠多空行
+    freeze_block_full | awk '
+        /^##[ \t]*冻结 MCP/ { skip=1; next }
+        skip && /^## / { skip=0 }
+        !skip { print }
+    ' | awk 'BEGIN{blank=0} /^$/{blank++; if(blank<=1)print; next} {blank=0; print}'
 }
 
 # --- 检测 JSON 工具 / detect JSON tool ---
@@ -426,12 +443,101 @@ install_protect() {
         py_hook_add "$SETTINGS" "$HOOK_NAME" "$HOOK_CMD" || { echo "[ERROR] 写 hooks 失败, 已中止。" >&2; exit 1; }
         echo "[OK] 已在 settings.json 的 hooks.PreToolUse 加入 Skill matcher。"
     fi
-    # 写全局 CLAUDE.md 冻结块 (第2层防护)
-    install_freeze_block
+    # 写全局 CLAUDE.md 冻结块 (第2层防护, 全量版)
+    install_freeze_block full
 }
 remove_protect() {
     echo ""
     echo ">>> 卸载 A 类防护 / Removing A-class protection ..."
+    remove_guard_hook
+    remove_freeze_block
+}
+
+# --- A 类防护(第2层): 全局 CLAUDE.md 冻结块 (支持 variant: full / no-mcp) ---
+has_freeze_block() {
+    [ -f "$GLOBAL_CLAUDE_MD" ] || return 1
+    grep -qF "$FREEZE_START_PREFIX" "$GLOBAL_CLAUDE_MD" 2>/dev/null
+}
+# 返回当前已装变体: full / no-mcp / (空=未装)
+get_freeze_variant() {
+    [ -f "$GLOBAL_CLAUDE_MD" ] || return 0
+    local v
+    v=$(grep -o "$FREEZE_START_PREFIX variant=[A-Za-z-]*" "$GLOBAL_CLAUDE_MD" 2>/dev/null | head -1 | sed 's/.*variant=//')
+    if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
+    # 兼容旧版无 variant 的块
+    if grep -qF "$FREEZE_START_PREFIX" "$GLOBAL_CLAUDE_MD" 2>/dev/null; then printf 'full'; fi
+}
+backup_claude_md() {
+    [ -f "$GLOBAL_CLAUDE_MD" ] || return 0
+    local bak="${GLOBAL_CLAUDE_MD}.bak.$(date +%Y%m%d_%H%M%S)"
+    cp "$GLOBAL_CLAUDE_MD" "$bak"
+    echo "[BAK] 已备份 / backed up -> $bak"
+}
+# 装冻结块(variant=full|no-mcp)。幂等: 目标块=现有块则跳过; 否则先删旧块再写, 保证至多一对 marker。
+install_freeze_block() {
+    local variant="${1:-full}"
+    local startline; startline="$(freeze_start_line "$variant")"
+    local target; target="$(printf '%s\n%s\n%s' "$startline" "$(freeze_block_body "$variant")" "$FREEZE_END")"
+
+    # 内容比对: 已是目标态 → 跳过(不备份不写)
+    if has_freeze_block; then
+        local cur
+        cur="$(awk -v s="$FREEZE_START_PREFIX" -v e="$FREEZE_END" '
+            index($0,s){grab=1}
+            grab{print}
+            index($0,e){if(grab)exit}
+        ' "$GLOBAL_CLAUDE_MD")"
+        if [ "$cur" = "$target" ]; then
+            echo "[--] 全局 CLAUDE.md 已是目标冻结块 (variant=$variant), 跳过 (幂等)。"
+            return
+        fi
+        # 有旧块(任意变体)先删
+        remove_freeze_block_silent
+    fi
+
+    mkdir -p "$CONFIG_DIR"
+    if [ -f "$GLOBAL_CLAUDE_MD" ] && [ -s "$GLOBAL_CLAUDE_MD" ]; then
+        printf '\n' >> "$GLOBAL_CLAUDE_MD"
+    fi
+    printf '%s\n' "$target" >> "$GLOBAL_CLAUDE_MD"
+    echo "[OK] 已写入全局 CLAUDE.md 冻结块 (variant=$variant, 对所有项目生效) -> $GLOBAL_CLAUDE_MD"
+}
+# 删块核心(放宽匹配到 START 前缀, 命中带 variant= 的 START 行); 不打印, 不备份。供 install 复用。
+_remove_freeze_core() {
+    [ -f "$GLOBAL_CLAUDE_MD" ] || return 0
+    if command -v python3 >/dev/null 2>&1; then
+        START_PREFIX="$FREEZE_START_PREFIX" END="$FREEZE_END" python3 - "$GLOBAL_CLAUDE_MD" <<'PYEOF'
+import sys, os, re
+path = sys.argv[1]
+sp = os.environ['START_PREFIX']; end = os.environ['END']
+with open(path, 'r', encoding='utf-8') as f:
+    s = f.read()
+pat = r'\s*' + re.escape(sp) + r'[^>]*-->.*?' + re.escape(end) + r'\r?\n?'
+s2 = re.sub(pat, '', s, flags=re.S)
+tmp = path + '.tmp'
+with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+    f.write(s2)
+os.replace(tmp, path)
+PYEOF
+    else
+        # sed 兜底: 从含 START 前缀的行 到 END 行, 整段删
+        local tmp="${GLOBAL_CLAUDE_MD}.tmp.$$"
+        sed "/$(printf '%s' "$FREEZE_START_PREFIX" | sed 's/[][\/.*^$]/\\&/g')/,/$(printf '%s' "$FREEZE_END" | sed 's/[][\/.*^$]/\\&/g')/d" "$GLOBAL_CLAUDE_MD" > "$tmp" && mv "$tmp" "$GLOBAL_CLAUDE_MD"
+    fi
+}
+remove_freeze_block_silent() { _remove_freeze_core; }
+remove_freeze_block() {
+    [ -f "$GLOBAL_CLAUDE_MD" ] || return 0
+    if ! has_freeze_block; then
+        echo "[--] 全局 CLAUDE.md 无冻结块, 无需删除。"
+        return 0
+    fi
+    backup_claude_md
+    _remove_freeze_core
+    echo "[OK] 已从全局 CLAUDE.md 移除冻结块 (用户其它内容保留)。"
+}
+# 只移除提醒 hook(文件 + matcher), 不碰冻结块。供 protect-keep-mcp 复用。
+remove_guard_hook() {
     detect_json_tool
     if [ "$JSON_TOOL" = "python3" ] && [ -f "$SETTINGS" ]; then
         if [ "$(py_hook_has "$SETTINGS" "$HOOK_NAME")" = "1" ]; then
@@ -449,65 +555,6 @@ remove_protect() {
     else
         echo "[--] hook 文件不存在, 无需删除。"
     fi
-    remove_freeze_block
-}
-
-# --- A 类防护(第2层): 全局 CLAUDE.md 冻结块 ---
-has_freeze_block() {
-    [ -f "$GLOBAL_CLAUDE_MD" ] || return 1
-    grep -qF "$FREEZE_START" "$GLOBAL_CLAUDE_MD" 2>/dev/null
-}
-backup_claude_md() {
-    [ -f "$GLOBAL_CLAUDE_MD" ] || return 0
-    local bak="${GLOBAL_CLAUDE_MD}.bak.$(date +%Y%m%d_%H%M%S)"
-    cp "$GLOBAL_CLAUDE_MD" "$bak"
-    echo "[BAK] 已备份 / backed up -> $bak"
-}
-install_freeze_block() {
-    if has_freeze_block; then
-        echo "[--] 全局 CLAUDE.md 已含冻结块, 跳过 (幂等)。"
-        return
-    fi
-    mkdir -p "$CONFIG_DIR"
-    if [ -f "$GLOBAL_CLAUDE_MD" ] && [ -s "$GLOBAL_CLAUDE_MD" ]; then
-        backup_claude_md
-        # 在已有内容后隔一空行追加(块自带前导换行, 两行空白安全分隔, 不破坏既有内容)
-        printf '\n' >> "$GLOBAL_CLAUDE_MD"
-    fi
-    {
-        printf '%s\n' "$FREEZE_START"
-        freeze_block_text
-        printf '%s\n' "$FREEZE_END"
-    } >> "$GLOBAL_CLAUDE_MD"
-    echo "[OK] 已写入全局 CLAUDE.md 冻结块 (对所有项目生效) -> $GLOBAL_CLAUDE_MD"
-}
-remove_freeze_block() {
-    [ -f "$GLOBAL_CLAUDE_MD" ] || return 0
-    if ! has_freeze_block; then
-        echo "[--] 全局 CLAUDE.md 无冻结块, 无需删除。"
-        return 0
-    fi
-    backup_claude_md
-    if command -v python3 >/dev/null 2>&1; then
-        START="$FREEZE_START" END="$FREEZE_END" python3 - "$GLOBAL_CLAUDE_MD" <<'PYEOF'
-import sys, os, re
-path = sys.argv[1]
-start = os.environ['START']; end = os.environ['END']
-with open(path, 'r', encoding='utf-8') as f:
-    s = f.read()
-pat = r'\s*' + re.escape(start) + r'.*?' + re.escape(end) + r'\r?\n?'
-s2 = re.sub(pat, '', s, flags=re.S)
-tmp = path + '.tmp'
-with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
-    f.write(s2)
-os.replace(tmp, path)
-PYEOF
-    else
-        # sed 兜底: 删 START..END 区间
-        local tmp="${GLOBAL_CLAUDE_MD}.tmp.$$"
-        sed "/$(printf '%s' "$FREEZE_START" | sed 's/[][\/.*^$]/\\&/g')/,/$(printf '%s' "$FREEZE_END" | sed 's/[][\/.*^$]/\\&/g')/d" "$GLOBAL_CLAUDE_MD" > "$tmp" && mv "$tmp" "$GLOBAL_CLAUDE_MD"
-    fi
-    echo "[OK] 已从全局 CLAUDE.md 移除冻结块 (用户其它内容保留)。"
 }
 
 # ============================ 动作 / ACTIONS ============================
@@ -533,6 +580,16 @@ do_install_1h() {
 }
 do_protect() {
     install_protect
+    show_next_steps
+}
+# 进阶: MCP 不冻结。写 no-mcp 冻结块 + 卸掉提醒 hook(若有) + 不开 1h。
+do_protect_keep_mcp() {
+    echo ""
+    echo ">>> 进阶: 装防护但不冻结 MCP / Protect WITHOUT freezing MCP ..."
+    install_freeze_block no-mcp
+    echo "[i] MCP 不冻结: 卸掉提醒 hook(若有), 冻结块也不含 MCP 章节。"
+    echo "    No MCP freeze: removing the reminder hook (if any); the block omits the MCP section."
+    remove_guard_hook
     show_next_steps
 }
 do_install_settings() {
@@ -624,11 +681,17 @@ EOF
     if [ "$JSON_TOOL" = "python3" ] && [ -f "$SETTINGS" ]; then
         [ "$(py_hook_has "$SETTINGS" "$HOOK_NAME")" = "1" ] && guard=1
     fi
-    local freeze=0
-    has_freeze_block && freeze=1
+    local fvar; fvar="$(get_freeze_variant)"
+    local freeze=0; [ -n "$fvar" ] && freeze=1
+    local fdesc
+    case "$fvar" in
+        full)   fdesc="已写入(全量,含冻结 MCP) / present (full)" ;;
+        no-mcp) fdesc="已写入(进阶:MCP 不冻结) / present (no-mcp)" ;;
+        *)      fdesc="(未写入/not present)" ;;
+    esac
     echo "  hook 文件 / file:      $([ "$hookfile" = 1 ] && echo "存在 / present ($HOOK_DEST)" || echo "(未安装/not installed)")"
     echo "  PreToolUse matcher:   $([ "$guard" = 1 ] && echo "已接入 / wired" || echo "(未接入/not wired)")"
-    echo "  全局 CLAUDE.md 冻结块: $([ "$freeze" = 1 ] && echo "已写入 / present ($GLOBAL_CLAUDE_MD)" || echo "(未写入/not present)")"
+    echo "  全局 CLAUDE.md 冻结块: $fdesc"
 
     echo ""
     local s1_on=0
@@ -640,10 +703,13 @@ EOF
     else
         echo "判定(1h) / VERDICT(1h): 未启用 / NOT enabled。TTL 仍是默认 5 分钟。"
     fi
-    if [ "$hookfile" = 1 ] && [ "$guard" = 1 ]; then
+    if [ "$fvar" = "no-mcp" ]; then
+        echo "判定(防护) / VERDICT(protect): 已启用(进阶:MCP 不冻结) / ACTIVE (no-mcp)。"
+        echo "    按设计不装提醒 hook、冻结块不含 MCP 章节; 其余防护(tool_search/prefix/fan-out)生效。"
+    elif [ "$hookfile" = 1 ] && [ "$guard" = 1 ]; then
         echo "判定(防护) / VERDICT(protect): 已启用 / ACTIVE。中途切 MCP / 首次 mcp__ 会收到非阻断提醒。"
-    elif [ "$hookfile" = 1 ] || [ "$guard" = 1 ]; then
-        echo "判定(防护) / VERDICT(protect): 不完整 / PARTIAL (文件或 matcher 缺一)。重跑 install 或 protect 修复。"
+    elif [ "$hookfile" = 1 ] || [ "$guard" = 1 ] || [ "$freeze" = 1 ]; then
+        echo "判定(防护) / VERDICT(protect): 不完整 / PARTIAL (文件/matcher/冻结块 缺一)。重跑 install 或 protect 修复。"
     else
         echo "判定(防护) / VERDICT(protect): 未启用 / NOT enabled。运行 Install ALL 或 Protect only。"
     fi
@@ -676,6 +742,7 @@ if [ $# -gt 0 ]; then
         install)            do_install            ;;
         install-1h)         do_install_1h         ;;
         protect)            do_protect            ;;
+        protect-keep-mcp)   do_protect_keep_mcp   ;;
         install-settings)   do_install_settings   ;;
         install-env)        do_install_env        ;;
         status)             do_status             ;;
@@ -686,7 +753,7 @@ if [ $# -gt 0 ]; then
         rollback-env)       do_rollback_env       ;;
         force5m)            do_toggle5m           ;;
         *) echo "[ERROR] 未知动作 / Unknown action: $1" >&2
-           echo "Usage: $0 [install|install-1h|protect|install-settings|install-env|status|rollback|rollback-1h|unprotect|rollback-settings|rollback-env|force5m]" >&2
+           echo "Usage: $0 [install|install-1h|protect|protect-keep-mcp|install-settings|install-env|status|rollback|rollback-1h|unprotect|rollback-settings|rollback-env|force5m]" >&2
            exit 1 ;;
     esac
     exit 0
@@ -729,9 +796,10 @@ custom_install_menu() {
     echo ""
     echo "----- Customized Install / 自定义安装 -----"
     echo "  a) 1h only                  只开 1 小时缓存 (两层)"
-    echo "  b) Protect only             只装 A 类防护 (hook)"
+    echo "  b) Protect only             只装全部 A 类防护 (hook + 全量冻结块)"
     echo "  c) settings.json 1h only    只写 settings.json 的 1h"
     echo "  d) shell rc 1h only         只追加 shell rc 的 1h"
+    echo "  e) Protect (no MCP freeze)  装防护但不冻结 MCP (不装 hook, 冻结块去 MCP 节)"
     echo "  x) Back                     返回上级"
     echo ""
 }
@@ -768,6 +836,7 @@ while true; do
                     b) do_protect ;;
                     c) do_install_settings ;;
                     d) do_install_env ;;
+                    e) do_protect_keep_mcp ;;
                     x) break ;;
                     *) echo "无效选择 / invalid: $c2" ;;
                 esac

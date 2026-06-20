@@ -131,11 +131,12 @@ Don't want to touch both 1h layers (avoid polluting user env, synced `settings.j
 | Submenu item | Touches | Affects |
 |---|---|---|
 | 1h only | settings.json **+** user env / shell rc 1h | Desktop + terminal |
-| Protect only | A-class protection hook only | Guards tool-list-changing actions |
+| Protect only | full A-class protection (hook + full freeze block) | Guards tool-list-changing actions |
 | settings.json 1h only | settings.json 1h only | Desktop (CLI usually too) |
 | user env / shell rc 1h only | env / shell rc 1h only | Terminal-launched Claude only |
+| **Protect (no MCP freeze)** | protection but **leaves MCP alone**: freeze block omits the MCP section, **no reminder hook** (removes it if present), no 1h | Advanced users who need to toggle MCP mid-session |
 
-Non-interactive (for agents, flat — all kept): `-Action install` / `install-1h` / `protect` / `unprotect` / `install-settings` / `install-env` / `rollback` / `rollback-1h` / `rollback-settings` / `rollback-env` / `force5m` (Windows), or the same names as subcommands (Mac/Linux).
+Non-interactive (for agents, flat — all kept): `-Action install` / `install-1h` / `protect` / `protect-keep-mcp` / `unprotect` / `install-settings` / `install-env` / `rollback` / `rollback-1h` / `rollback-settings` / `rollback-env` / `force5m` (Windows), or the same names as subcommands (Mac/Linux).
 
 **`[1] Install ALL` is recommended** (1h + protection in one click) unless you have a specific reason to pick another.
 
@@ -238,6 +239,7 @@ Truthy values (lowercased, trimmed): `1` / `true` / `yes` / `on`. This tool writ
 ## Changelog
 
 - **v1.2.1** (2026-06-21) — On Windows, if Git Bash is missing the installer now **interactively asks whether to auto-download & install it** (via winget if you agree; non-interactive / no-winget just prints the link and never blocks). See [CHANGELOG](CHANGELOG.md).
+- **v1.2.2** (2026-06-21) — New advanced Customized Install option **Protect (no MCP freeze)** / `protect-keep-mcp`: protection without freezing MCP (omits MCP section + no hook). Freeze block gains a variant tag + content-comparison idempotency. See [CHANGELOG](CHANGELOG.md).
 - **v1.2.0** (2026-06-20) — From "1h only" to "**one-click 1h + keep the cache from being invalidated**". Adds A-class prefix-invalidation hardening (non-blocking hook `cache-stability-guard.sh` + global CLAUDE.md freeze block), `protect`/`unprotect`/`install-1h`/`rollback-1h` actions, two-level menu (Customized Install / Customized Rollback). See [CHANGELOG](CHANGELOG.md).
 - **v1.1.0** (2026-06-18) — Fine-grained install/rollback (settings-only / env-only), plain-English sub-lines on every menu item, Status verdicts now include a "what this means" follow-up, unified restart guidance. Force-5m moves to `[8]`. See [CHANGELOG](CHANGELOG.md).
 - **v1.0.0** (2026-06-16) — Initial release. Windows (`.bat`+`.ps1`), macOS/Linux (`.sh`, python3 primary + perl fallback), optional Node verify proxy, separate CN/EN READMEs.

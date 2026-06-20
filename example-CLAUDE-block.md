@@ -13,6 +13,12 @@
     ~/.claude/CLAUDE.md (marker-wrapped, idempotent, all projects) — usually nothing to do.
   Use this file only if you want a PROJECT-level block instead: append everything below
   (from the line-start "# 缓存稳定规则", skipping this HTML comment) to your target project's CLAUDE.md.
+
+  本文件是「全量版」(含「## 冻结 MCP」节)。安装器的进阶选项 "Protect (no MCP freeze)" /
+  protect-keep-mcp 会在运行时从这份全量正文裁掉「## 冻结 MCP」那一节再写入(no-mcp 变体),
+  无需你单独维护一份。 / This is the FULL version. The installer's advanced
+  "Protect (no MCP freeze)" option derives the no-mcp variant at runtime by stripping the
+  "## 冻结 MCP" section from this same text.
 -->
 
 # 缓存稳定规则（A 类 prefix 失配防护 · 冻结区，勿中途改本文件）

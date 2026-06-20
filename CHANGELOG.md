@@ -4,6 +4,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循 [SemVer](https://semver.org/)。
 
+## [1.2.2] - 2026-06-21
+
+### Added
+- **进阶选项「Protect (no MCP freeze)」**：Customized Install 二级菜单新增 `e)` 项 / 非交互动作 `protect-keep-mcp`。它与"仅开启全部防护"几乎一样,但**完全不碰 MCP**——冻结块去掉「## 冻结 MCP」那一节、且**不装提醒 hook**(若已有也会卸掉)、不开 1h。适合确实需要中途切 MCP、不想被提醒也不想被文档约束 MCP 的用户。/ New advanced option "Protect (no MCP freeze)" (`protect-keep-mcp`): like full protect but leaves MCP alone — omits the MCP section of the freeze block AND installs no reminder hook (removes it if present).
+- 冻结块引入 **variant 标识**:START 行写成 `<!-- CACHE-STABILITY-GUARD START variant=full|no-mcp -->`,`status` 据此三态显示(未写入 / 全量 / 进阶:MCP 不冻结)。/ Freeze block now carries a `variant=` tag on the START marker; `status` shows three states.
+
+### Changed
+- 冻结块幂等从"有没有 marker"升级为**内容比对**:目标块=现有块则整体跳过(不备份不写);不同则先删旧块再写,保证落盘永远=最后一次选择、且文件内至多一对 marker。两变体可互相覆盖。/ Freeze-block idempotency upgraded to content comparison; the two variants can overwrite each other cleanly, always leaving at most one marker pair.
+- 删除正则放宽到 `GUARD START` 前缀(允许 `variant=...`),使任一变体都能被 rollback/unprotect 删干净。/ Removal regex widened to the START prefix so either variant is removable.
+- `status` 防护判定:no-mcp 变体**按设计不装 hook**,判**绿(ACTIVE)而非 PARTIAL**。/ For the no-mcp variant, missing hook is by design — status reports ACTIVE, not PARTIAL.
+
+[1.2.2]: https://github.com/Angelica-Lin/claude-1h-cache-toolkit/releases/tag/v1.2.2
+
 ## [1.2.1] - 2026-06-21
 
 ### Added

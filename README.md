@@ -131,11 +131,12 @@ chmod +x install-mac-linux.sh
 | 二级项 | 改什么 | 影响范围 |
 |---|---|---|
 | 1h only | settings.json **+** 用户环境变量 / shell rc 的 1h | 桌面版 + 终端 |
-| Protect only | 只装 A 类防护 hook | 拦中途改工具列表的动作 |
+| Protect only | 只装全部 A 类防护（hook + 全量冻结块） | 拦中途改工具列表的动作 |
 | settings.json 1h only | 只改 settings.json 的 1h | 桌面版（CLI 通常也读到） |
 | user env / shell rc 1h only | 只写环境变量 / shell rc 的 1h | 只对终端启动的 Claude Code |
+| **Protect (no MCP freeze)** | 装防护但**不冻结 MCP**：冻结块去掉 MCP 章节、**不装提醒 hook**（有则卸掉）、不开 1h | 适合需要中途切 MCP 的进阶用户 |
 
-非交互调用（Agent 用，扁平全保留）：`-Action install` / `install-1h` / `protect` / `unprotect` / `install-settings` / `install-env` / `rollback` / `rollback-1h` / `rollback-settings` / `rollback-env` / `force5m`（Windows），或同名子命令（Mac/Linux）。
+非交互调用（Agent 用，扁平全保留）：`-Action install` / `install-1h` / `protect` / `protect-keep-mcp` / `unprotect` / `install-settings` / `install-env` / `rollback` / `rollback-1h` / `rollback-settings` / `rollback-env` / `force5m`（Windows），或同名子命令（Mac/Linux）。
 
 **推荐直接 `[1] Install ALL`**（1h + 防护一键全套）——除非你明确知道为什么要选别的。
 
@@ -238,6 +239,7 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 ## 版本
 
 - **v1.2.1**（2026-06-21）—— Windows 缺 Git Bash 时，安装器会**交互式询问是否自动下载安装**（同意则用 winget 装；非交互/无 winget 只打印链接、不卡）。详见 [CHANGELOG](CHANGELOG.md)。
+- **v1.2.2**（2026-06-21）—— Customized Install 新增进阶选项 **Protect (no MCP freeze)** / `protect-keep-mcp`：装防护但不冻结 MCP（去 MCP 章节 + 不装 hook）。冻结块引入 variant 标识 + 内容比对幂等。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.2.0**（2026-06-20）—— 从「只开 1h」升级为「**一键 1h + 保护缓存不脱靶**」。新增 A 类 prefix 失配防护（非阻断 hook `cache-stability-guard.sh` + 全局 CLAUDE.md 冻结块）、`protect`/`unprotect`/`install-1h`/`rollback-1h` 动作、二级菜单（Customized Install / Customized Rollback）。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.1.0**（2026-06-18）—— 细粒度安装/回滚（settings-only / env-only），菜单增加白话副文案，Status 判定附"含义"行，重启提示统一加强。Force-5m 顺移到 [8]。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.0.0**（2026-06-16）—— 首发。Windows（`.bat`+`.ps1`）、macOS/Linux（`.sh`，python3 主、perl 兜底）、可选 Node 验证代理、中英双版 README。

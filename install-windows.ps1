@@ -1,7 +1,7 @@
 ﻿<#
 ================================================================================
  Claude Code 1h Prompt Cache Toolkit  -  Windows installer (PowerShell 5.1+)
- v1.2.1
+ v1.2.2
 
  一键开启 1 小时 prompt 缓存 + 保护缓存不脱靶 (A 类 prefix 失配防护)。
  One-click: enable 1-hour prompt caching AND protect the cache from being
@@ -29,7 +29,8 @@
      (Action 可选 / one of:
         install              1h + 防护 全套 / 1h + protect (recommended)
         install-1h           只开 1h 两层 / 1h only (both layers)
-        protect              只装 A 类防护 / A-class protect only
+        protect              只装全部 A 类防护 / A-class protect only
+        protect-keep-mcp     进阶: 装防护但不冻结 MCP (不装 hook, 冻结块去 MCP 节)
         install-settings     只写 settings.json 的 1h
         install-env          只写用户环境变量的 1h
         status
@@ -50,11 +51,11 @@
 
 param(
     [switch]$DryRun,
-    [ValidateSet("install","install-1h","protect","install-settings","install-env","status","rollback","rollback-1h","unprotect","rollback-settings","rollback-env","force5m","")]
+    [ValidateSet("install","install-1h","protect","protect-keep-mcp","install-settings","install-env","status","rollback","rollback-1h","unprotect","rollback-settings","rollback-env","force5m","")]
     [string]$Action = ""
 )
 
-$VERSION   = "v1.2.1"
+$VERSION   = "v1.2.2"
 $VAR_1H    = "ENABLE_PROMPT_CACHING_1H"
 $VAR_5M    = "FORCE_PROMPT_CACHING_5M"
 $HOOK_NAME = "cache-stability-guard.sh"
@@ -70,12 +71,14 @@ $ConfigDir      = Get-ConfigDir
 $SettingsPath   = Join-Path $ConfigDir "settings.json"
 $HooksDir       = Join-Path $ConfigDir "hooks"
 $HookDest       = Join-Path $HooksDir $HOOK_NAME
-$GlobalClaudeMd = Join-Path $ConfigDir "CLAUDE.md"
-$FREEZE_START   = "<!-- CACHE-STABILITY-GUARD START -->"
-$FREEZE_END     = "<!-- CACHE-STABILITY-GUARD END -->"
+$GlobalClaudeMd  = Join-Path $ConfigDir "CLAUDE.md"
+# marker: START 行带 variant 标识 (full | no-mcp); END 不变。两变体共用同一对 marker。
+$FREEZE_START_PREFIX = "<!-- CACHE-STABILITY-GUARD START"   # 后接 ' variant=xxx -->'
+$FREEZE_END          = "<!-- CACHE-STABILITY-GUARD END -->"
+function Get-FreezeStart { param([string]$Variant="full"); return "$FREEZE_START_PREFIX variant=$Variant -->" }
 
-# 缓存稳定冻结块正文（与 example-CLAUDE-block.md / install-mac-linux.sh 逐字一致）
-$FreezeBlockBody = @'
+# 缓存稳定冻结块「全量」正文（与 example-CLAUDE-block.md / install-mac-linux.sh 逐字一致）
+$FreezeBlockBodyFull = @'
 # 缓存稳定规则（A 类 prefix 失配防护 · 冻结区，勿中途改本文件）
 
 > prefix 失配 = 缓存按全价重算（~10×），与 TTL 无关。以下规则冻结 prefix，降低任务中途的缓存重写。
@@ -101,6 +104,23 @@ $FreezeBlockBody = @'
 - 原因：缓存断点只向前找 20 个 content block，单 turn 超了就够不着上一轮缓存 → 静默 miss。
 - 多用子 agent / fork 复用父缓存，而非在主线程一轮内塞满工具调用，也别中途切模型路由。
 '@
+
+# 按 variant 返回正文: full=全量; no-mcp=裁掉「## 冻结 MCP」那一节(到下一个 '## ' 标题前)
+function Get-FreezeBlockBody {
+    param([string]$Variant = "full")
+    if ($Variant -ne "no-mcp") { return $FreezeBlockBodyFull }
+    # 用换行拆, 跳过从 '## 冻结 MCP' 到下一个 '## ' 之间的所有行
+    $lines = $FreezeBlockBodyFull -split "`n"
+    $out = New-Object System.Collections.Generic.List[string]
+    $skip = $false
+    foreach ($ln in $lines) {
+        if ($ln -match '^##\s*冻结 MCP') { $skip = $true; continue }
+        if ($skip -and $ln -match '^##\s') { $skip = $false }   # 到下一节, 停止跳过
+        if (-not $skip) { $out.Add($ln) }
+    }
+    # 收尾: 去掉因裁剪可能产生的连续多空行 → 折叠成单空行, 并 trim 末尾
+    ($out -join "`n") -replace "(`n){3,}", "`n`n"
+}
 
 # --- UTF-8 无 BOM 写盘 / Write UTF-8 without BOM ---
 function Write-JsonFile {
@@ -311,8 +331,8 @@ function Install-CacheGuard {
         Write-Host "[OK] 已在 settings.json 的 hooks.PreToolUse 加入 Skill matcher。" -ForegroundColor Green
     }
 
-    # 3) 写全局 CLAUDE.md 冻结块 (第2层防护; install 与 protect 都走这里)
-    Install-FreezeBlock
+    # 3) 写全局 CLAUDE.md 冻结块 (第2层防护; install 与 protect 都走这里, 全量版)
+    Install-FreezeBlock -Variant full
 
     # 4) Windows 上 hook 需要 bash (Git Bash); 缺则交互式引导下载
     if (-not (Get-Command bash -ErrorAction SilentlyContinue)) {
@@ -377,7 +397,92 @@ function Show-GitBashGuide {
 function Remove-CacheGuard {
     Write-Host ""
     Write-Host ">>> 卸载 A 类防护 / Removing A-class protection ..." -ForegroundColor Cyan
-    # 1) 移除 matcher
+    Remove-GuardHook
+    Remove-FreezeBlock
+}
+
+# --- A 类防护(第2层): 全局 CLAUDE.md 冻结块 装/查/删 ---
+# 删除/匹配正则: START 行允许带 variant=...（放宽到 GUARD START 前缀 + 行内任意 + -->）
+$FREEZE_BLOCK_REGEX = "(?s)\s*" + [regex]::Escape($FREEZE_START_PREFIX) + "[^>]*-->.*?" + [regex]::Escape($FREEZE_END) + "\r?\n?"
+
+function Test-FreezeBlock {
+    if (-not (Test-Path $GlobalClaudeMd)) { return $false }
+    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+    return ($raw -like "*$FREEZE_START_PREFIX*")
+}
+
+# 返回当前已装变体: 'full' / 'no-mcp' / $null(未装)
+function Get-FreezeVariant {
+    if (-not (Test-Path $GlobalClaudeMd)) { return $null }
+    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+    $m = [regex]::Match($raw, [regex]::Escape($FREEZE_START_PREFIX) + "\s+variant=([\w-]+)\s*-->")
+    if ($m.Success) { return $m.Groups[1].Value }
+    if ($raw -like "*$FREEZE_START_PREFIX*") { return "full" }   # 兼容旧版无 variant 的块
+    return $null
+}
+
+# 提取当前文件里冻结块的完整文本(含 marker), 用于内容比对; 无则返回 ''
+function Get-CurrentFreezeBlock {
+    if (-not (Test-Path $GlobalClaudeMd)) { return "" }
+    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+    $m = [regex]::Match($raw, "(?s)" + [regex]::Escape($FREEZE_START_PREFIX) + "[^>]*-->.*?" + [regex]::Escape($FREEZE_END))
+    if ($m.Success) { return $m.Value } else { return "" }
+}
+
+# 装冻结块(variant=full|no-mcp)。幂等升级为"内容比对": 目标块=现有块则整体跳过(不备份不写);
+# 否则 Remove 旧块 + 追加新块。保证落盘永远=最后一次选择, 且文件内至多一对 marker。
+function Install-FreezeBlock {
+    param([string]$Variant = "full")
+    $body  = Get-FreezeBlockBody -Variant $Variant
+    $start = Get-FreezeStart -Variant $Variant
+    $targetBlock = "$start`r`n$body`r`n$FREEZE_END"   # 不含尾随换行, 与 Get-CurrentFreezeBlock 对齐比对
+
+    # 内容比对: 已是目标态 → 跳过(纯幂等, 不堆 bak)
+    $current = (Get-CurrentFreezeBlock) -replace "`r`n", "`n"
+    if ($current -eq ($targetBlock -replace "`r`n", "`n") -and $current -ne "") {
+        Write-Host "[--] 全局 CLAUDE.md 已是目标冻结块 (variant=$Variant), 跳过 (幂等)。" -ForegroundColor DarkGray
+        return
+    }
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] 将写入冻结块 (variant=$Variant) / would write freeze block -> $GlobalClaudeMd" -ForegroundColor Magenta
+        return
+    }
+    # 有旧块(任意变体)先删, 保证至多一对 marker
+    if (Test-Path $GlobalClaudeMd) {
+        Backup-Settings $GlobalClaudeMd
+        $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+        $raw = [regex]::Replace($raw, $FREEZE_BLOCK_REGEX, "")
+        if ($raw -and -not $raw.EndsWith("`n")) { $raw += "`r`n" }
+        $content = if ($raw) { $raw + "`r`n" + $targetBlock + "`r`n" } else { $targetBlock + "`r`n" }
+    } else {
+        if (-not (Test-Path $ConfigDir)) { New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null }
+        $content = $targetBlock + "`r`n"
+    }
+    $enc = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($GlobalClaudeMd, $content, $enc)
+    Write-Host "[OK] 已写入全局 CLAUDE.md 冻结块 (variant=$Variant, 对所有项目生效) -> $GlobalClaudeMd" -ForegroundColor Green
+}
+
+function Remove-FreezeBlock {
+    if (-not (Test-Path $GlobalClaudeMd)) { return }
+    if (-not (Test-FreezeBlock)) {
+        Write-Host "[--] 全局 CLAUDE.md 无冻结块, 无需删除。" -ForegroundColor DarkGray
+        return
+    }
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] 将从全局 CLAUDE.md 删除冻结块 / would remove freeze block from $GlobalClaudeMd" -ForegroundColor Magenta
+        return
+    }
+    Backup-Settings $GlobalClaudeMd
+    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+    $new = [regex]::Replace($raw, $FREEZE_BLOCK_REGEX, "")
+    $enc = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($GlobalClaudeMd, $new, $enc)
+    Write-Host "[OK] 已从全局 CLAUDE.md 移除冻结块 (用户其它内容保留)。" -ForegroundColor Green
+}
+
+# 只移除提醒 hook(文件 + PreToolUse matcher), 不碰冻结块。供 protect-keep-mcp 复用。
+function Remove-GuardHook {
     if (Test-Path $SettingsPath) {
         $obj = Read-Settings $SettingsPath
         if (Test-GuardMatcher $obj) {
@@ -393,72 +498,18 @@ function Remove-CacheGuard {
                 if (-not $isOurs) { $kept += $entry }
             }
             $obj.hooks.PreToolUse = @($kept)
-            $json = $obj | ConvertTo-Json -Depth 10
-            Write-JsonFile -Path $SettingsPath -Content $json
+            Write-JsonFile -Path $SettingsPath -Content ($obj | ConvertTo-Json -Depth 10)
             Write-Host "[OK] 已从 PreToolUse 移除本防护 matcher (其它 hook 保留)。" -ForegroundColor Green
         } else {
             Write-Host "[--] PreToolUse 里没有本防护 matcher。" -ForegroundColor DarkGray
         }
     }
-    # 2) 删 hook 文件
     if (Test-Path $HookDest) {
         if ($DryRun) { Write-Host "[DRY-RUN] 将删除 / would remove: $HookDest" -ForegroundColor Magenta }
         else { Remove-Item -Path $HookDest -Force; Write-Host "[OK] 已删除 hook 文件 / removed: $HookDest" -ForegroundColor Green }
     } else {
         Write-Host "[--] hook 文件不存在, 无需删除。" -ForegroundColor DarkGray
     }
-    Remove-FreezeBlock
-}
-
-# --- A 类防护(第2层): 全局 CLAUDE.md 冻结块 装/查/删 ---
-function Test-FreezeBlock {
-    if (-not (Test-Path $GlobalClaudeMd)) { return $false }
-    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
-    return ($raw -like "*$FREEZE_START*")
-}
-
-function Install-FreezeBlock {
-    if (Test-FreezeBlock) {
-        Write-Host "[--] 全局 CLAUDE.md 已含冻结块, 跳过 (幂等)。" -ForegroundColor DarkGray
-        return
-    }
-    $block = "$FREEZE_START`r`n$FreezeBlockBody`r`n$FREEZE_END`r`n"
-    if ($DryRun) {
-        Write-Host "[DRY-RUN] 将把冻结块追加到 / would append freeze block -> $GlobalClaudeMd" -ForegroundColor Magenta
-        return
-    }
-    if (Test-Path $GlobalClaudeMd) {
-        Backup-Settings $GlobalClaudeMd
-        $existing = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
-        if ($existing -and -not $existing.EndsWith("`n")) { $existing += "`r`n" }
-        $content = $existing + "`r`n" + $block
-    } else {
-        if (-not (Test-Path $ConfigDir)) { New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null }
-        $content = $block
-    }
-    $enc = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText($GlobalClaudeMd, $content, $enc)
-    Write-Host "[OK] 已写入全局 CLAUDE.md 冻结块 (对所有项目生效) -> $GlobalClaudeMd" -ForegroundColor Green
-}
-
-function Remove-FreezeBlock {
-    if (-not (Test-Path $GlobalClaudeMd)) { return }
-    if (-not (Test-FreezeBlock)) {
-        Write-Host "[--] 全局 CLAUDE.md 无冻结块, 无需删除。" -ForegroundColor DarkGray
-        return
-    }
-    if ($DryRun) {
-        Write-Host "[DRY-RUN] 将从全局 CLAUDE.md 删除冻结块 / would remove freeze block from $GlobalClaudeMd" -ForegroundColor Magenta
-        return
-    }
-    Backup-Settings $GlobalClaudeMd
-    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
-    # 删 START..END 区间(含两 marker 及之间内容, 含紧随的空白/换行)
-    $pattern = "(?s)\s*" + [regex]::Escape($FREEZE_START) + ".*?" + [regex]::Escape($FREEZE_END) + "\r?\n?"
-    $new = [regex]::Replace($raw, $pattern, "")
-    $enc = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText($GlobalClaudeMd, $new, $enc)
-    Write-Host "[OK] 已从全局 CLAUDE.md 移除冻结块 (用户其它内容保留)。" -ForegroundColor Green
 }
 
 # ============================ 动作 / ACTIONS ============================
@@ -486,6 +537,17 @@ function Action-Install1h {
 
 function Action-Protect {
     Install-CacheGuard
+    Show-NextSteps
+}
+
+# 进阶: MCP 不冻结。写 no-mcp 冻结块 + 卸掉提醒 hook(若有) + 不开 1h。
+function Action-ProtectKeepMcp {
+    Write-Host ""
+    Write-Host ">>> 进阶: 装防护但不冻结 MCP / Protect WITHOUT freezing MCP ..." -ForegroundColor Cyan
+    Install-FreezeBlock -Variant no-mcp
+    Write-Host "[i] MCP 不冻结: 卸掉提醒 hook(若有), 冻结块也不含 MCP 章节。" -ForegroundColor DarkGray
+    Write-Host "    No MCP freeze: removing the reminder hook (if any); the block omits the MCP section." -ForegroundColor DarkGray
+    Remove-GuardHook
     Show-NextSteps
 }
 
@@ -588,10 +650,16 @@ function Action-Status {
     Write-Host ""
     Write-Host "--- A 类防护 / A-class protection ---" -ForegroundColor Cyan
     $hookFile = (Test-Path $HookDest)
-    $freezeOn = (Test-FreezeBlock)
+    $freezeVar = (Get-FreezeVariant)   # full / no-mcp / $null
+    $freezeOn  = ($null -ne $freezeVar)
+    $freezeDesc = switch ($freezeVar) {
+        "full"   { "已写入(全量,含冻结 MCP) / present (full)" }
+        "no-mcp" { "已写入(进阶:MCP 不冻结) / present (no-mcp)" }
+        default  { "(未写入/not present)" }
+    }
     Write-Host ("  hook 文件 / file:      " + $(if ($hookFile) { "存在 / present ($HookDest)" } else { "(未安装/not installed)" }))
     Write-Host ("  PreToolUse matcher:   " + $(if ($guardOn) { "已接入 / wired" } else { "(未接入/not wired)" }))
-    Write-Host ("  全局 CLAUDE.md 冻结块: " + $(if ($freezeOn) { "已写入 / present ($GlobalClaudeMd)" } else { "(未写入/not present)" }))
+    Write-Host ("  全局 CLAUDE.md 冻结块: " + $freezeDesc)
 
     Write-Host ""
     # 1h 判定
@@ -604,14 +672,17 @@ function Action-Status {
     } else {
         Write-Host "判定(1h) / VERDICT(1h): 未启用 / NOT enabled。TTL 仍是默认 5 分钟。" -ForegroundColor Red
     }
-    # 防护判定
-    if ($hookFile -and $guardOn) {
+    # 防护判定 (no-mcp 变体按设计不装 hook, 不应报 PARTIAL)
+    if ($freezeVar -eq "no-mcp") {
+        Write-Host "判定(防护) / VERDICT(protect): 已启用(进阶:MCP 不冻结) / ACTIVE (no-mcp)。" -ForegroundColor Green
+        Write-Host "    按设计不装提醒 hook、冻结块不含 MCP 章节; 其余防护(tool_search/prefix/fan-out)生效。" -ForegroundColor DarkGray
+    } elseif ($hookFile -and $guardOn) {
         Write-Host "判定(防护) / VERDICT(protect): 已启用 / ACTIVE。中途切 MCP / 首次 mcp__ 会收到非阻断提醒。" -ForegroundColor Green
         if (-not (Get-Command bash -ErrorAction SilentlyContinue)) {
             Write-Host "    注意: 未检测到 bash, Windows 上 hook 需 Git Bash 才会真正触发。" -ForegroundColor Yellow
         }
-    } elseif ($hookFile -or $guardOn) {
-        Write-Host "判定(防护) / VERDICT(protect): 不完整 / PARTIAL (文件或 matcher 缺一)。重跑 install 或 protect 修复。" -ForegroundColor Yellow
+    } elseif ($hookFile -or $guardOn -or $freezeOn) {
+        Write-Host "判定(防护) / VERDICT(protect): 不完整 / PARTIAL (文件/matcher/冻结块 缺一)。重跑 install 或 protect 修复。" -ForegroundColor Yellow
     } else {
         Write-Host "判定(防护) / VERDICT(protect): 未启用 / NOT enabled。运行 Install ALL 或 Protect only。" -ForegroundColor Red
     }
@@ -725,9 +796,10 @@ function Show-CustomInstallMenu {
     Write-Host ""
     Write-Host "----- Customized Install / 自定义安装 -----" -ForegroundColor Cyan
     Write-Host "  [a] 1h only                  只开 1 小时缓存 (两层)"
-    Write-Host "  [b] Protect only             只装 A 类防护 (hook)"
+    Write-Host "  [b] Protect only             只装全部 A 类防护 (hook + 全量冻结块)"
     Write-Host "  [c] settings.json 1h only    只写 settings.json 的 1h"
     Write-Host "  [d] user env 1h only         只写用户环境变量的 1h"
+    Write-Host "  [e] Protect (no MCP freeze)  装防护但不冻结 MCP (不装 hook, 冻结块去 MCP 节)"
     Write-Host "  [x] Back                     返回上级"
     Write-Host ""
 }
@@ -750,6 +822,7 @@ if ($Action -ne "") {
         "install"           { Action-Install }
         "install-1h"        { Action-Install1h }
         "protect"           { Action-Protect }
+        "protect-keep-mcp"  { Action-ProtectKeepMcp }
         "install-settings"  { Action-InstallSettings }
         "install-env"       { Action-InstallEnv }
         "status"            { Action-Status }
@@ -782,6 +855,7 @@ while ($true) {
                     "b" { Action-Protect }
                     "c" { Action-InstallSettings }
                     "d" { Action-InstallEnv }
+                    "e" { Action-ProtectKeepMcp }
                     "x" { $sub = $false }
                     default { Write-Host "无效选择 / invalid: $c2" -ForegroundColor Red }
                 }
