@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================================
 #  Claude Code Cache Toolkit  -  macOS / Linux installer
-#  v1.2.0
+#  v1.2.1
 #
 #  一键开启 1 小时 prompt 缓存 + 保护缓存不脱靶 (A 类 prefix 失配防护)。
 #  One-click: enable 1-hour prompt caching AND protect the cache from being
@@ -41,7 +41,7 @@
 
 set -u
 
-VERSION="v1.2.0"
+VERSION="v1.2.1"
 VAR_1H="ENABLE_PROMPT_CACHING_1H"
 VAR_5M="FORCE_PROMPT_CACHING_5M"
 MARKER="# claude-1h-cache-toolkit"

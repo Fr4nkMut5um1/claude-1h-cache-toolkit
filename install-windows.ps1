@@ -1,7 +1,7 @@
 ﻿<#
 ================================================================================
  Claude Code 1h Prompt Cache Toolkit  -  Windows installer (PowerShell 5.1+)
- v1.2.0
+ v1.2.1
 
  一键开启 1 小时 prompt 缓存 + 保护缓存不脱靶 (A 类 prefix 失配防护)。
  One-click: enable 1-hour prompt caching AND protect the cache from being
@@ -54,7 +54,7 @@ param(
     [string]$Action = ""
 )
 
-$VERSION   = "v1.2.0"
+$VERSION   = "v1.2.1"
 $VAR_1H    = "ENABLE_PROMPT_CACHING_1H"
 $VAR_5M    = "FORCE_PROMPT_CACHING_5M"
 $HOOK_NAME = "cache-stability-guard.sh"
@@ -314,13 +314,63 @@ function Install-CacheGuard {
     # 3) 写全局 CLAUDE.md 冻结块 (第2层防护; install 与 protect 都走这里)
     Install-FreezeBlock
 
-    # 4) Windows 上提示需要 bash
+    # 4) Windows 上 hook 需要 bash (Git Bash); 缺则交互式引导下载
     if (-not (Get-Command bash -ErrorAction SilentlyContinue)) {
-        Write-Host "[WARN] 未检测到 bash (Git Bash)。hook 文件和配置已就绪, 但 Windows 上 hook 需要 bash 才会触发。" -ForegroundColor Yellow
-        Write-Host "       No bash found. 提醒 hook 需要 Git Bash, 装一下即可 / install Git Bash:" -ForegroundColor Yellow
-        Write-Host "         winget install --id Git.Git -e        (或 / or)" -ForegroundColor Yellow
-        Write-Host "         https://git-scm.com/download/win" -ForegroundColor Yellow
-        Write-Host "       装完无需重跑本工具; 重开 Claude Code 即生效。冻结块(第2层)不依赖 bash, 已生效。" -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "[WARN] 未检测到 bash (Git Bash)。" -ForegroundColor Yellow
+        Write-Host "       提醒 hook (第1层) 需要 bash 才会触发; 冻结块(第2层) + 1h 不依赖 bash, 已生效。" -ForegroundColor Yellow
+        Write-Host "       The reminder hook (layer 1) needs bash; the freeze block (layer 2) + 1h already work without it." -ForegroundColor Yellow
+        Show-GitBashGuide
+    }
+}
+
+# --- 缺 bash 时: 引导/自动安装 Git Bash ---
+function Show-GitBashGuide {
+    $hasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
+
+    # 非交互 (agent, $Action 非空) 或 无 winget: 只打印引导, 绝不 Read-Host 卡住
+    if ($Action -ne "" -or -not $hasWinget) {
+        Write-Host ""
+        if (-not $hasWinget) {
+            Write-Host "  未检测到 winget。请手动安装 Git Bash / winget not found, install Git Bash manually:" -ForegroundColor Cyan
+        } else {
+            Write-Host "  安装 Git Bash / install Git Bash:" -ForegroundColor Cyan
+            Write-Host "    winget install --id Git.Git -e --source winget" -ForegroundColor Cyan
+        }
+        Write-Host "    https://git-scm.com/download/win" -ForegroundColor Cyan
+        Write-Host "  装完新开终端 (让 PATH 生效), 再重开 Claude Code 即生效。" -ForegroundColor DarkGray
+        return
+    }
+
+    # 交互 + 有 winget: 问一句, 同意就自动装
+    Write-Host ""
+    $ans = (Read-Host "  是否现在下载安装 Git Bash? / Download & install Git Bash now? [y/N]").Trim().ToLower()
+    if ($ans -ne "y" -and $ans -ne "yes") {
+        Write-Host "  跳过。需要时手动装 / skipped. To install later:" -ForegroundColor DarkGray
+        Write-Host "    winget install --id Git.Git -e --source winget   或 / or" -ForegroundColor Cyan
+        Write-Host "    https://git-scm.com/download/win" -ForegroundColor Cyan
+        return
+    }
+
+    if ($DryRun) {
+        Write-Host "  [DRY-RUN] 将运行 / would run: winget install --id Git.Git -e --source winget" -ForegroundColor Magenta
+        return
+    }
+
+    Write-Host "  正在通过 winget 安装 Git / installing Git via winget ..." -ForegroundColor Cyan
+    try {
+        & winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+        $code = $LASTEXITCODE
+    } catch {
+        $code = -1
+    }
+    if ($code -eq 0) {
+        Write-Host "[OK] Git 安装完成。新开终端 (让 PATH 生效), 再重开 Claude Code, hook 即生效。" -ForegroundColor Green
+        Write-Host "     Git installed. Open a NEW terminal (for PATH), then reopen Claude Code." -ForegroundColor Green
+    } else {
+        Write-Host "[WARN] 自动安装未成功 (exit $code)。请手动安装 / auto-install failed, install manually:" -ForegroundColor Yellow
+        Write-Host "    winget install --id Git.Git -e --source winget   或 / or" -ForegroundColor Cyan
+        Write-Host "    https://git-scm.com/download/win" -ForegroundColor Cyan
     }
 }
 

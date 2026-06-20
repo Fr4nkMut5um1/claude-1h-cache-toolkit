@@ -180,6 +180,9 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 **Q: 改完没生效？**
 `setx` / 环境变量只对**之后新启动**的进程生效。CLI 要**新开终端**；桌面版要**完全退出再重开**（不是只关窗口）。
 
+**Q: Status 提示「未检测到 bash」/ 防护 hook 不触发？（Windows）**
+防护的提醒 hook 命令是 `bash ~/.claude/hooks/...`，Windows 需要 **Git Bash** 才会触发（1h 缓存和冻结块不依赖它、照常生效）。v1.2.1 起，`Install ALL` 装完若检测到缺 bash，会**直接问你是否现在下载安装**——输 `y` 就自动用 winget 装好。也可手动：`winget install --id Git.Git -e` 或 https://git-scm.com/download/win 。装完**新开终端**再重开 Claude Code。
+
 **Q: 运行 `node verify-1h-cache.js` 报端口被占用？**
 换个端口：`CACHE_TEST_PORT=8799 node verify-1h-cache.js`，对应请求里的 `127.0.0.1:8799` 也跟着改。
 
@@ -234,7 +237,8 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 ## 版本
 
-- **v1.2.0**（2026-06-20）—— 从「只开 1h」升级为「**一键 1h + 保护缓存不脱靶**」。新增 A 类 prefix 失配防护（非阻断 hook `cache-stability-guard.sh` + 项目 CLAUDE.md 冻结块）、`protect`/`unprotect`/`install-1h`/`rollback-1h` 动作、二级菜单（Customized Install / Customized Rollback）。详见 [CHANGELOG](CHANGELOG.md)。
+- **v1.2.1**（2026-06-21）—— Windows 缺 Git Bash 时，安装器会**交互式询问是否自动下载安装**（同意则用 winget 装；非交互/无 winget 只打印链接、不卡）。详见 [CHANGELOG](CHANGELOG.md)。
+- **v1.2.0**（2026-06-20）—— 从「只开 1h」升级为「**一键 1h + 保护缓存不脱靶**」。新增 A 类 prefix 失配防护（非阻断 hook `cache-stability-guard.sh` + 全局 CLAUDE.md 冻结块）、`protect`/`unprotect`/`install-1h`/`rollback-1h` 动作、二级菜单（Customized Install / Customized Rollback）。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.1.0**（2026-06-18）—— 细粒度安装/回滚（settings-only / env-only），菜单增加白话副文案，Status 判定附"含义"行，重启提示统一加强。Force-5m 顺移到 [8]。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.0.0**（2026-06-16）—— 首发。Windows（`.bat`+`.ps1`）、macOS/Linux（`.sh`，python3 主、perl 兜底）、可选 Node 验证代理、中英双版 README。
 

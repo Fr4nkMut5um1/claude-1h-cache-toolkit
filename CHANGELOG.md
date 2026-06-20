@@ -4,6 +4,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循 [SemVer](https://semver.org/)。
 
+## [1.2.1] - 2026-06-21
+
+### Added
+- **缺 Git Bash 时交互式引导下载（Windows）**：`Install ALL` / `protect` 装完若检测到没有 bash，安装器会**问一句**「是否现在下载安装 Git Bash? [y/N]」，同意就自动跑 `winget install --id Git.Git -e` 装好；拒绝则打印手动下载链接。/ When bash is missing on Windows, the installer now asks whether to download & install Git Bash via winget, instead of only printing a static hint.
+- 安全设计：**仅交互模式问 y/N**；非交互 `-Action`（AI agent 用）或无 winget 时**绝不 `Read-Host` 卡住**，只打印引导链接。winget 失败有兜底提示，`-DryRun` 不真跑。/ Only the interactive menu prompts y/N; non-interactive `-Action` (for agents) or a missing winget never blocks on input — it just prints guidance.
+
+### Notes
+- macOS/Linux 自带 bash, 不涉及本改动。/ macOS/Linux ship bash; unaffected.
+
+[1.2.1]: https://github.com/Angelica-Lin/claude-1h-cache-toolkit/releases/tag/v1.2.1
+
 ## [1.2.0] - 2026-06-20
 
 从「只开 1h 缓存」升级为「**一键 1h 缓存 + 保护缓存不脱靶**」。核心认知：缓存被中途重写 = prefix 失配，与 TTL 无关；本版把「A 类（自致）prefix 失配防护」打包进同一个安装器。/ Upgraded from "1h cache only" to "**one-click 1h cache + protect the cache from invalidation**". Key insight: cache rebuilt mid-session = prefix invalidation, independent of TTL; this release bundles A-class (self-caused) prefix-invalidation hardening into the same installer.

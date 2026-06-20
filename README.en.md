@@ -180,6 +180,9 @@ In most cases the `-ExecutionPolicy Bypass` inside the `.bat` already gets aroun
 **Q: No effect after running?**
 `setx` / env vars only apply to **newly started** processes. For the CLI, open a **new terminal**; for the desktop app, **fully quit and reopen** (not just close the window).
 
+**Q: Status says "bash not found" / the protection hook doesn't fire? (Windows)**
+The reminder hook's command is `bash ~/.claude/hooks/...`, which needs **Git Bash** on Windows to fire (1h caching and the freeze block don't depend on it and work regardless). Since v1.2.1, if `Install ALL` detects bash is missing it **asks whether to download & install it now** — type `y` and it installs Git via winget automatically. Or do it manually: `winget install --id Git.Git -e` or https://git-scm.com/download/win . Then open a **new terminal** and reopen Claude Code.
+
 **Q: `node verify-1h-cache.js` says the port is in use?**
 Use another port: `CACHE_TEST_PORT=8799 node verify-1h-cache.js`, and change `127.0.0.1:8799` in the request accordingly.
 
@@ -234,7 +237,8 @@ Truthy values (lowercased, trimmed): `1` / `true` / `yes` / `on`. This tool writ
 
 ## Changelog
 
-- **v1.2.0** (2026-06-20) — From "1h only" to "**one-click 1h + keep the cache from being invalidated**". Adds A-class prefix-invalidation hardening (non-blocking hook `cache-stability-guard.sh` + project CLAUDE.md freeze block), `protect`/`unprotect`/`install-1h`/`rollback-1h` actions, two-level menu (Customized Install / Customized Rollback). See [CHANGELOG](CHANGELOG.md).
+- **v1.2.1** (2026-06-21) — On Windows, if Git Bash is missing the installer now **interactively asks whether to auto-download & install it** (via winget if you agree; non-interactive / no-winget just prints the link and never blocks). See [CHANGELOG](CHANGELOG.md).
+- **v1.2.0** (2026-06-20) — From "1h only" to "**one-click 1h + keep the cache from being invalidated**". Adds A-class prefix-invalidation hardening (non-blocking hook `cache-stability-guard.sh` + global CLAUDE.md freeze block), `protect`/`unprotect`/`install-1h`/`rollback-1h` actions, two-level menu (Customized Install / Customized Rollback). See [CHANGELOG](CHANGELOG.md).
 - **v1.1.0** (2026-06-18) — Fine-grained install/rollback (settings-only / env-only), plain-English sub-lines on every menu item, Status verdicts now include a "what this means" follow-up, unified restart guidance. Force-5m moves to `[8]`. See [CHANGELOG](CHANGELOG.md).
 - **v1.0.0** (2026-06-16) — Initial release. Windows (`.bat`+`.ps1`), macOS/Linux (`.sh`, python3 primary + perl fallback), optional Node verify proxy, separate CN/EN READMEs.
 
