@@ -1,8 +1,22 @@
 {
-  "_comment": "示例 / EXAMPLE ONLY. 展示 env 块该长什么样。不要直接拿去用 —— 把占位符换成你自己的值, 或者直接用安装器自动改你现有的 settings.json。 Shows the shape of the env block. Do NOT use as-is; replace placeholders, or just run the installer which edits your real settings.json safely.",
+  "_comment": "示例 / EXAMPLE ONLY. 展示 1h 的 env 块 + A 类防护的 hooks 块该长什么样。不要直接拿去用 —— 把占位符换成你自己的值, 或者直接用安装器自动改你现有的 settings.json。 Shows the shape of the 1h env block AND the A-class-protection hooks block. Do NOT use as-is; replace placeholders, or just run the installer which edits your real settings.json safely.",
   "env": {
     "ANTHROPIC_BASE_URL": "https://your-upstream-here.example.com",
     "ANTHROPIC_AUTH_TOKEN": "YOUR_TOKEN_HERE",
     "ENABLE_PROMPT_CACHING_1H": "1"
+  },
+  "hooks": {
+    "_comment_hooks": "A 类防护: 安装器会把下面这个 Skill matcher 追加进 PreToolUse (不动你已有的其它 hook)。command 指向被复制到 ~/.claude/hooks/ 的 cache-stability-guard.sh。 The installer appends this Skill matcher into PreToolUse (leaving your other hooks intact). The command points to cache-stability-guard.sh copied into ~/.claude/hooks/.",
+    "PreToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/hooks/cache-stability-guard.sh"
+          }
+        ]
+      }
+    ]
   }
 }

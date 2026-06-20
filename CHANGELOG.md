@@ -4,6 +4,30 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/)，版本遵循 [SemVer](https://semver.org/)。
 
+## [1.2.0] - 2026-06-20
+
+从「只开 1h 缓存」升级为「**一键 1h 缓存 + 保护缓存不脱靶**」。核心认知：缓存被中途重写 = prefix 失配，与 TTL 无关；本版把「A 类（自致）prefix 失配防护」打包进同一个安装器。/ Upgraded from "1h cache only" to "**one-click 1h cache + protect the cache from invalidation**". Key insight: cache rebuilt mid-session = prefix invalidation, independent of TTL; this release bundles A-class (self-caused) prefix-invalidation hardening into the same installer.
+
+### Added
+- **A 类 prefix 失配防护**：新增通用非阻断 hook `cache-stability-guard.sh`（PreToolUse），检测「MCP 开关类 skill」与「会话内首次 mcp__* 调用」并给出提醒——这两类动作会改变工具列表（tools 在 prefix 位置 0）从而触发整缓存重建。/ A-class prefix-invalidation hardening: a generic non-blocking PreToolUse hook that warns on MCP toggle-style skills and the first mcp__* tool use per session (both mutate the tool list and rebuild the whole cache).
+- **冻结块自动写入全局 CLAUDE.md（真·一键）**：`Install ALL` / `protect` 现在会把「缓存稳定冻结块」自动写进全局 `~/.claude/CLAUDE.md`，用 `<!-- CACHE-STABILITY-GUARD START/END -->` marker 包裹、幂等（重复装不重复加）、对所有项目生效；`Rollback ALL` / `unprotect` 按 marker 精准移除整段，**保留用户其它 CLAUDE.md 内容**。用户不再需要手动贴冻结块。/ Freeze block auto-written to the global `~/.claude/CLAUDE.md` by `Install ALL` / `protect` (marker-wrapped, idempotent, all-projects); `Rollback ALL` / `unprotect` removes exactly that marker section while preserving the rest. No more manual paste.
+- 新动作：`protect`（只装防护）、`unprotect`（只卸防护）、`install-1h`（只开 1h 两层）、`rollback-1h`（只回 1h）。菜单与非交互 `-Action` / 子命令同时支持。/ New actions `protect` / `unprotect` / `install-1h` / `rollback-1h`, in both the menu and non-interactive dispatch.
+- `example-CLAUDE-block.md`：项目级 CLAUDE.md「缓存稳定冻结块」，供 AI agent 在目标项目里追加或用户手动贴（安装器不知道用户的目标项目目录，故不自动写）。/ A project-level CLAUDE.md freeze block, to be appended by an AI agent in the target project or pasted manually.
+- `cache-stability-guard.sh`：被安装器复制到 `~/.claude/hooks/` 的 hook 源文件。/ The hook source copied by the installer into `~/.claude/hooks/`.
+
+### Changed
+- **主推 `Install ALL` = 1h + 防护**（一键全套）；旧的「只开 1h」保留为 `install-1h` / Customized Install 里的「1h only」。Rollback ALL 同步撤销 1h + 防护。/ The headline `Install ALL` now does 1h + protection; the old 1h-only path remains as `install-1h`. Rollback ALL reverts both.
+- **菜单重排为二级结构**：一级精简为 Install ALL / Customized Install▸ / Status / Rollback ALL / Customized Rollback▸ / Quit；细粒度项（只 1h、只防护、只 settings、只 env、Force-5m）收进两个二级菜单。/ Menu restructured into two levels: top level is Install ALL / Customized Install / Status / Rollback ALL / Customized Rollback / Quit; fine-grained items live in two submenus.
+- Status 增加「A 类防护」段与独立判定行（1h 与防护各自一条 VERDICT）。/ Status now has an A-class protection section with its own VERDICT line.
+- 版本号 v1.1.0 → v1.2.0。/ Version bump.
+
+### Notes
+- Windows 上防护 hook 需要 bash（Git Bash）才会触发；安装器会检测并提示。/ On Windows the protection hook needs bash (Git Bash) to fire; the installer detects and warns.
+- 防护功能在 macOS/Linux 需要 python3（编辑 hooks 数组）；仅有 perl 兜底时防护会降级为「提示手动装」，1h 不受影响。/ Protection needs python3 on macOS/Linux; with only the perl fallback it degrades to a manual-setup hint (1h is unaffected).
+- 防护解决的是「自致」(A 类) prefix 失配；中转站在透传层改请求 (B 类) 本工具仍管不了。/ Protection covers self-caused (A-class) invalidation; relay-side (B-class) rewrites remain out of scope.
+
+[1.2.0]: https://github.com/Angelica-Lin/claude-1h-cache-toolkit/releases/tag/v1.2.0
+
 ## [1.1.0] - 2026-06-18
 
 ### Added

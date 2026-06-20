@@ -1,4 +1,4 @@
-# Claude Code 1h 缓存工具包 · 一键开启 1 小时缓存
+# Claude Code 缓存工具包 · 一键开 1h 缓存 + 保护缓存不脱靶
 
 <p align="center">
   <img src="assets/banner.jpg" alt="Claude Code 1h Cache Toolkit" width="180">
@@ -13,7 +13,12 @@
 
 > 🌐 **English version: [README.en.md](README.en.md)**
 >
-> 🤖 **用 AI / Claude Code 自动安装？** 把整个 zip 拖进 Claude Code，让它读 [AGENTS.md](AGENTS.md) 即可全自动完成。
+<p align="center">
+  <strong>🤖 最省事的安装方式 ↓</strong>
+</p>
+
+> ## 🤖 用 AI / Claude Code 自动安装（强烈推荐）
+> **把整个 zip 拖进 Claude Code，让它读 [AGENTS.md](AGENTS.md) 即可全自动完成**——开 1h 缓存 + 装防护 + 写冻结块，一步到位，你什么都不用手动操作。
 
 > ## ⚠️ 重要声明
 >
@@ -29,13 +34,30 @@
 
 ## 这是什么？
 
-Claude Code 默认的 prompt 缓存只活 **5 分钟**。长会话里缓存反复过期、反复重写，浪费 token（缓存重写比缓存读取贵约 10 倍）。本工具把 TTL 改成 **1 小时**，长时间编码/对话能显著省钱。
+Claude Code 默认的 prompt 缓存只活 **5 分钟**。长会话里缓存反复过期、反复重写，浪费 token（缓存重写比缓存读取贵约 10 倍）。本工具做两件互补的事，**一键搞定**：
 
-它怎么做到的（两层，互为兜底）：
-1. 在你的 `~/.claude/settings.json` 的 `env` 块写入 `ENABLE_PROMPT_CACHING_1H=1`。Claude Code 启动时会把它合并进进程环境——**这是最可靠的一层，CLI 和桌面版都生效**。
-2. 同时设一个用户级环境变量（Windows）/ 往 shell rc 追加 export（Mac/Linux）作为第二层兜底（覆盖从终端启动的进程）。
+1. **开 1 小时缓存**：把 TTL 从 5 分钟改成 1 小时，延长缓存存活。
+2. **保护缓存不脱靶（A 类 prefix 失配防护）**：拦住会让缓存「中途被重写」的自致动作。
+
+### 什么是「cache 脱靶」（A 类 prefix 失配）？
+
+prompt 缓存是**前缀匹配**：缓存键 = 渲染后 prompt 从头到断点的精确字节，渲染顺序 `tools → system → messages`。**前缀里任何一字节变了，断点之后全部失效、整包按全价重算。** tools 在最前面（位置 0），所以**改动工具列表破坏力最大**（三层全废）。
+
+> ⚠️ **关键**：缓存被「中途重写」= **prefix 失配，与 TTL 无关**。1h 只决定缓存能活多久；prefix 一变缓存直接作废。所以光开 1h 不够，还要**冻结 prefix**。
+
+最常见的自致失配（A 类，本工具防的就是这些）：
+- **中途启停 / 切换 MCP**（工具列表变 → tools 前缀变 → 整缓存重建）——本工具装一个**非阻断提醒 hook**，你中途触发「MCP 开关类 skill」或「会话内首次 mcp__* 调用」时提醒你一句。
+- **中途切模型 / 中途改 CLAUDE.md·memory·settings / 单 turn 工具调用过多**——`Install ALL` 会**自动把一段「冻结块」写进全局 `~/.claude/CLAUDE.md`**（marker 包裹、幂等、对所有项目生效）约束这些行为，无需手动。若你想要**项目级**而非全局，可用 `example-CLAUDE-block.md` 手动贴到某项目的 CLAUDE.md。
+
+> 注意：本工具防的是「自致」(A 类) 失配。如果你走第三方中转站、且中转站在**透传层**改了上游请求（B 类），本工具管不了——那需要抓包确诊 + 换站。
+
+### 1h 怎么实现（两层，互为兜底）
+
+1. 在 `~/.claude/settings.json` 的 `env` 块写入 `ENABLE_PROMPT_CACHING_1H=1`。Claude Code 启动时合并进进程环境——**最可靠的一层，CLI 和桌面版都生效**。
+2. 同时设一个用户级环境变量（Windows）/ 往 shell rc 追加 export（Mac/Linux）作为第二层兜底。
 
 ✅ 不需要管理员/root · 不需要 Node.js · 不打补丁、不动 Claude Code 二进制 · 升级 Claude Code 后依然有效。
+> 防护 hook 在 Windows 上需要 bash（Git Bash）才会触发；安装器会检测并提示。
 
 ---
 
@@ -49,7 +71,7 @@ Claude Code 默认的 prompt 缓存只活 **5 分钟**。长会话里缓存反�
    - **macOS / Linux** → 终端里 `cd` 到该文件夹，运行 `chmod +x install-mac-linux.sh && ./install-mac-linux.sh` → 输入 `1` 回车。
 3. **重开 Claude Code**：CLI 新开一个终端；桌面版完全退出再打开。**完成。**
 
-> 想确认成功？再运行一次安装器，选 `2`（Status），看到 `VERDICT ... ACTIVE` 就对了。
+> 想确认成功？再运行一次安装器，选 `3`（Status），看到两条 `VERDICT ... ACTIVE`（1h 与防护）就对了。
 >
 > 用 AI 更省事：把 zip 拖进 Claude Code，让它读 [AGENTS.md](AGENTS.md)，它会自动跑完上面这些。
 
@@ -91,26 +113,38 @@ chmod +x install-mac-linux.sh
 
 ---
 
-## 细粒度安装（v1.1.0+，进阶选项）
+## 菜单结构（v1.2.0）
 
-如果你**不想两层都改**——比如担心污染用户环境变量、`settings.json` 在同步盘上、或公司策略禁止改用户环境——v1.1.0 起菜单里多了细粒度选项：
+一级菜单只有 6 项，细粒度收进两个二级菜单：
 
-| 选项 | 改什么 | 影响范围 | 典型场景 |
-|---|---|---|---|
-| `1) Install (both)` | settings.json **+** 用户环境变量 / shell rc | 桌面版 + 终端 | **默认推荐**，互为兜底 |
-| `2) Install settings.json only` | 只改 settings.json | 桌面版（CLI 通常也会读到） | 不想动用户环境变量 |
-| `3) Install user env vars only`（Windows）<br>`3) Install shell rc only`（Mac/Linux）| 只写用户环境变量 / 追加 shell rc | 只对终端启动的 Claude Code 生效 | 不想动 settings.json |
+```
+[1] Install ALL            1h 缓存 + A 类防护（推荐）
+[2] Rollback ALL           全撤（回 5 分钟 + 卸防护）
+[3] Status                 1h + 防护 双状态
+[4] Customized Install ▸   进二级：只1h / 只防护 / 只settings.json / 只env
+[5] Customized Rollback ▸  进二级：只回1h / 只卸防护 / 只回settings / 只回env / Force-5m
+[Q] Quit
+```
 
-回滚同理（`5/6/7`）；Force-5m 顺移到 `8`。非交互调用：`-Action install-settings` / `install-env` / `rollback-settings` / `rollback-env`（Windows），或同名子命令（Mac/Linux）。
+**不想两层都改 1h**（担心污染用户环境变量、`settings.json` 在同步盘、公司策略禁改用户环境）？进 `Customized Install`：
 
-**仍然推荐 1（两层都写）**——除非你明确知道为什么要选别的。
+| 二级项 | 改什么 | 影响范围 |
+|---|---|---|
+| 1h only | settings.json **+** 用户环境变量 / shell rc 的 1h | 桌面版 + 终端 |
+| Protect only | 只装 A 类防护 hook | 拦中途改工具列表的动作 |
+| settings.json 1h only | 只改 settings.json 的 1h | 桌面版（CLI 通常也读到） |
+| user env / shell rc 1h only | 只写环境变量 / shell rc 的 1h | 只对终端启动的 Claude Code |
+
+非交互调用（Agent 用，扁平全保留）：`-Action install` / `install-1h` / `protect` / `unprotect` / `install-settings` / `install-env` / `rollback` / `rollback-1h` / `rollback-settings` / `rollback-env` / `force5m`（Windows），或同名子命令（Mac/Linux）。
+
+**推荐直接 `[1] Install ALL`**（1h + 防护一键全套）——除非你明确知道为什么要选别的。
 
 ---
 
 ## 验证是否生效
 
 **方法一（推荐，零依赖）：**
-再次运行安装器，选 `2) Status`，看 **VERDICT** 行是否为 `ACTIVE`。
+再次运行安装器，选 `[3] Status`，看两条 **VERDICT** 行（`VERDICT(1h)` 与 `VERDICT(protect)`）是否都为 `ACTIVE`。
 
 **方法二（可选，需 Node.js）：**
 抓包看真实请求里有没有 `ttl:"1h"`。
@@ -126,9 +160,9 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 ## 回滚
 
-运行安装器 → 选 `5) Rollback (both)`（v1.0.0 时是 `3`）。它会从 `settings.json` 删掉那行键，并清掉环境变量 / shell rc 里的对应行。每次写入前都会自动备份 `settings.json.bak.<时间戳>`。
+运行安装器 → 选 `[2] Rollback ALL`：撤掉 1h（settings.json 键 + 环境变量/shell rc）**并卸掉 A 类防护**（移除 PreToolUse matcher + 删 hook 文件）。每次写入前都会自动备份 `settings.json.bak.<时间戳>`。
 
-只想撤掉其中一层？选 `6) Rollback settings.json only` 或 `7) Rollback user env vars only`（Mac/Linux 是 `Rollback shell rc only`）。
+只想撤一部分？进 `[5] Customized Rollback`：只回 1h / 只卸防护 / 只回 settings.json / 只回 env / Force-5m。卸防护只删本工具加的那一项 matcher，**不动你其它的 hook**。
 
 ---
 
@@ -150,7 +184,7 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 换个端口：`CACHE_TEST_PORT=8799 node verify-1h-cache.js`，对应请求里的 `127.0.0.1:8799` 也跟着改。
 
 **Q: 设了却还是 5 分钟？**
-检查是否同时设了 `FORCE_PROMPT_CACHING_5M`（它优先级最高、会压制 1h）——用菜单 `8) Force-5m` 关掉（v1.0.0 时是 `4`）。另外确认你的上游是否真的遵守 `ttl`（见下方「诚实的话」）。
+检查是否同时设了 `FORCE_PROMPT_CACHING_5M`（它优先级最高、会压制 1h）——进 `[5] Customized Rollback → Force-5m` 关掉。另外确认你的上游是否真的遵守 `ttl`（见下方「诚实的话」）。
 
 ---
 
@@ -160,7 +194,7 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 
 | 变量 | 作用 |
 |---|---|
-| `FORCE_PROMPT_CACHING_5M` | 强制回退 5 分钟，**覆盖** 1h（优先级最高）。菜单 `8) Force-5m` 可切换，用于对比测试。 |
+| `FORCE_PROMPT_CACHING_5M` | 强制回退 5 分钟，**覆盖** 1h（优先级最高）。`[5] Customized Rollback → Force-5m` 可切换，用于对比测试。 |
 | `DISABLE_PROMPT_CACHING` | 完全关闭缓存 |
 | `DISABLE_PROMPT_CACHING_HAIKU` / `_SONNET` / `_OPUS` / `_FABLE` | 仅对某个模型关闭缓存 |
 
@@ -177,6 +211,8 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 | `install-mac-linux.sh` | macOS / Linux 安装器 |
 | `verify-1h-cache.js` | 可选 Node 抓包验证 |
 | `example-settings.json` | 脱敏示例（勿直接用） |
+| `cache-stability-guard.sh` | A 类防护 hook 源（安装器复制到 `~/.claude/hooks/`） |
+| `example-CLAUDE-block.md` | 冻结块原文（安装器自动写进全局 `~/.claude/CLAUDE.md`；本文件用于想改成项目级时手动贴） |
 | `AGENTS.md` | 给 AI agent 看的自动执行指令 |
 | `README.md` | 本文件（中文） |
 | `README.en.md` | 英文版 |
@@ -190,13 +226,15 @@ ANTHROPIC_BASE_URL="http://127.0.0.1:8788" claude -p "hi"
 - **绝不覆盖坏 JSON**：解析失败立即中止，原文件不动。
 - **写前必备份**：`settings.json.bak.<时间戳>`。
 - **缺失则新建**：没有 `settings.json` 会建一个最小合法文件。
-- **保留你的其它设置**：只增/删那一个键，`theme`、`ANTHROPIC_BASE_URL`、token 等原样保留。
+- **保留你的其它设置**：settings.json 只增/删那一个 env 键 + 一个 hook matcher，`theme`、`ANTHROPIC_BASE_URL`、token、你其它的 hook 等原样保留。
+- **CLAUDE.md 只动 marker 区间**：冻结块用 `<!-- CACHE-STABILITY-GUARD START/END -->` 包裹，安装/回滚只增删这段，marker 以外你自己写的内容一字不动；写前同样自动备份 `CLAUDE.md.bak.<时间戳>`。
 - **尊重 `CLAUDE_CONFIG_DIR`**：设了就用它，不碰默认 `~/.claude`。
 
 ---
 
 ## 版本
 
+- **v1.2.0**（2026-06-20）—— 从「只开 1h」升级为「**一键 1h + 保护缓存不脱靶**」。新增 A 类 prefix 失配防护（非阻断 hook `cache-stability-guard.sh` + 项目 CLAUDE.md 冻结块）、`protect`/`unprotect`/`install-1h`/`rollback-1h` 动作、二级菜单（Customized Install / Customized Rollback）。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.1.0**（2026-06-18）—— 细粒度安装/回滚（settings-only / env-only），菜单增加白话副文案，Status 判定附"含义"行，重启提示统一加强。Force-5m 顺移到 [8]。详见 [CHANGELOG](CHANGELOG.md)。
 - **v1.0.0**（2026-06-16）—— 首发。Windows（`.bat`+`.ps1`）、macOS/Linux（`.sh`，python3 主、perl 兜底）、可选 Node 验证代理、中英双版 README。
 

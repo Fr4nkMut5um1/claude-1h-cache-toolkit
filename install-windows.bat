@@ -1,6 +1,8 @@
 @echo off
 REM ============================================================================
-REM  Claude Code 1h Prompt Cache Toolkit - Windows entry point
+REM  Claude Code Cache Toolkit - Windows entry point  (v1.2.0)
+REM  One-click: enable 1h prompt caching + protect the cache from being
+REM  invalidated mid-session (A-class prefix-invalidation hardening).
 REM  Just double-click this file. It launches the real installer (PowerShell).
 REM  (Bilingual menu and docs are inside the PowerShell UI and README.md)
 REM ============================================================================

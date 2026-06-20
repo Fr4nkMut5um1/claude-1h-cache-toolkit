@@ -1,20 +1,25 @@
 ﻿<#
 ================================================================================
  Claude Code 1h Prompt Cache Toolkit  -  Windows installer (PowerShell 5.1+)
- v1.1.0
+ v1.2.0
 
- 让 Claude Code 把 prompt 缓存 TTL 从默认 5 分钟改成 1 小时。
- Enable 1-hour prompt cache TTL for Claude Code (default is 5 minutes).
+ 一键开启 1 小时 prompt 缓存 + 保护缓存不脱靶 (A 类 prefix 失配防护)。
+ One-click: enable 1-hour prompt caching AND protect the cache from being
+ silently invalidated mid-session (A-class prefix-invalidation hardening).
 
  机制 / Mechanism:
-   1) 在 ~/.claude/settings.json 的 env 块写 ENABLE_PROMPT_CACHING_1H=1
-      (Claude Code 启动时把它合并进 process.env, CLI 和桌面版都生效)
-   2) 同时设一个用户级环境变量做兜底 (覆盖 shell 启动的进程)
+   [1h 缓存 / 1h cache]
+     1) 在 ~/.claude/settings.json 的 env 块写 ENABLE_PROMPT_CACHING_1H=1
+        (Claude Code 启动时把它合并进 process.env, CLI 和桌面版都生效)
+     2) 同时设一个用户级环境变量做兜底 (覆盖 shell 启动的进程)
+   [A 类防护 / A-class protect]
+     3) 复制 cache-stability-guard.sh 到 ~/.claude/hooks/
+     4) 在 ~/.claude/settings.json 的 hooks.PreToolUse 加一个 Skill matcher
+        (非阻断提醒: 中途切 MCP / 首次 mcp__ 会改工具列表 = 整缓存重建)
 
-   v1.1.0 新增: 细粒度选项, 你可以只写 settings.json (只让桌面版 1h), 或只写
-   用户环境变量 (只让终端 1h). 仍推荐两层都写, 互为兜底.
-
-   v1.1.0 adds fine-grained options: settings-only or env-only installs.
+   缓存被中途重写 = prefix 失配, 与 TTL 无关。先做 A 类止血, 再用 1h 延长存活。
+   Cache rebuilt mid-session = prefix invalidation, independent of TTL. Stop the
+   bleeding with A-class hardening first, then extend lifetime with 1h.
 
  用法 / Usage:
    双击 install-windows.bat            (推荐 / recommended)
@@ -22,39 +27,80 @@
    非交互 / non-interactive (for AI agents):
      powershell -NoProfile -ExecutionPolicy Bypass -File install-windows.ps1 -Action install
      (Action 可选 / one of:
-        install              两层都写 / both layers (recommended)
-        install-settings     只写 settings.json
-        install-env          只写用户环境变量
+        install              1h + 防护 全套 / 1h + protect (recommended)
+        install-1h           只开 1h 两层 / 1h only (both layers)
+        protect              只装 A 类防护 / A-class protect only
+        install-settings     只写 settings.json 的 1h
+        install-env          只写用户环境变量的 1h
         status
-        rollback             两层都回滚
-        rollback-settings    只回滚 settings.json
-        rollback-env         只回滚用户环境变量
+        rollback             全撤 (1h + 防护) / roll back everything
+        rollback-1h          只回滚 1h 两层
+        unprotect            只卸 A 类防护
+        rollback-settings    只回滚 settings.json 的 1h
+        rollback-env         只回滚用户环境变量的 1h
         force5m              开关强制 5 分钟 (对比测试用) / toggle force-5m
      )
    测试 / testing:  ... install-windows.ps1 -DryRun   (只打印, 不写盘)
 
  不需要管理员权限, 不需要 Node.js。
- No admin rights, no Node.js required.
+ 注意: A 类防护的 hook 在 Windows 上需要 bash (Git Bash) 才会触发。
+ No admin rights, no Node.js required. The protect hook needs bash (Git Bash) on Windows to fire.
 ================================================================================
 #>
 
 param(
     [switch]$DryRun,
-    [ValidateSet("install","install-settings","install-env","status","rollback","rollback-settings","rollback-env","force5m","")]
+    [ValidateSet("install","install-1h","protect","install-settings","install-env","status","rollback","rollback-1h","unprotect","rollback-settings","rollback-env","force5m","")]
     [string]$Action = ""
 )
 
-$VERSION = "v1.1.0"
-$VAR_1H  = "ENABLE_PROMPT_CACHING_1H"
-$VAR_5M  = "FORCE_PROMPT_CACHING_5M"
+$VERSION   = "v1.2.0"
+$VAR_1H    = "ENABLE_PROMPT_CACHING_1H"
+$VAR_5M    = "FORCE_PROMPT_CACHING_5M"
+$HOOK_NAME = "cache-stability-guard.sh"
+$HOOK_CMD  = "bash ~/.claude/hooks/cache-stability-guard.sh"
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # --- 配置路径 (尊重 CLAUDE_CONFIG_DIR) / Config path (honors CLAUDE_CONFIG_DIR) ---
 function Get-ConfigDir {
     if ($env:CLAUDE_CONFIG_DIR) { return $env:CLAUDE_CONFIG_DIR }
     return (Join-Path $env:USERPROFILE ".claude")
 }
-$ConfigDir    = Get-ConfigDir
-$SettingsPath = Join-Path $ConfigDir "settings.json"
+$ConfigDir      = Get-ConfigDir
+$SettingsPath   = Join-Path $ConfigDir "settings.json"
+$HooksDir       = Join-Path $ConfigDir "hooks"
+$HookDest       = Join-Path $HooksDir $HOOK_NAME
+$GlobalClaudeMd = Join-Path $ConfigDir "CLAUDE.md"
+$FREEZE_START   = "<!-- CACHE-STABILITY-GUARD START -->"
+$FREEZE_END     = "<!-- CACHE-STABILITY-GUARD END -->"
+
+# 缓存稳定冻结块正文（与 example-CLAUDE-block.md / install-mac-linux.sh 逐字一致）
+$FreezeBlockBody = @'
+# 缓存稳定规则（A 类 prefix 失配防护 · 冻结区，勿中途改本文件）
+
+> prefix 失配 = 缓存按全价重算（~10×），与 TTL 无关。以下规则冻结 prefix，降低任务中途的缓存重写。
+> 渲染顺序 tools → system → messages；tools 在位置 0，动一下三层全废。
+> 本文件本身是 system 前缀的一部分——一次写好、之后不再中途改。
+
+## 冻结 MCP（最高优先级）
+- 长会话**开局**一次性配好所有 MCP server，整段**绝不中途**启停 / 启用 / 禁用 / 切换任何 MCP。
+- 任何「MCP 开关类」操作（启停服务、切换某个 MCP 的开关 skill）都会改变工具列表 → tools 前缀变 → 整缓存重建。要做就在两次会话之间做：先 /clear 或重启，再开局配好。
+- （若装了本套件的提醒 hook，中途触发 MCP 开关类 skill / 首次 mcp__* 调用时会收到一条非阻断提醒。）
+
+## 冻结 ENABLE_TOOL_SEARCH（若已开启）
+- 保持当前状态，别为「省 token」中途开关它——开关它本身会改变 tools 装配方式。
+- 说明：tool search 是把工具 schema **append 到 tools 尾部**（复用旧前缀做 read、只写增量），是 mid-session 工具变更的**解药**，不是病因。开着对缓存稳定有利。
+
+## 冻结 prefix 内容
+- 会话中途**不改** CLAUDE.md（本文件）/ 任何 memory 文件 / settings.json 的 env 块——它们都在 system 前部，改一字节后面全废。
+- 要改：批量改完，再 /clear 开新会话让改动一次性进 prefix。
+- **不中途 /model 切模型**：不同模型（Opus / Sonnet / Haiku）是分开的 cache prefix 池，切 = 整缓存 miss。一段任务锁一个模型到底。
+
+## 限制单 turn fan-out
+- 单个 turn 别堆 >15–20 个工具调用（tool_use/tool_result 对）。
+- 原因：缓存断点只向前找 20 个 content block，单 turn 超了就够不着上一轮缓存 → 静默 miss。
+- 多用子 agent / fork 复用父缓存，而非在主线程一轮内塞满工具调用，也别中途切模型路由。
+'@
 
 # --- UTF-8 无 BOM 写盘 / Write UTF-8 without BOM ---
 function Write-JsonFile {
@@ -207,11 +253,180 @@ function Remove-UserEnvKeys {
     }
 }
 
+# --- A 类防护: 装/卸 cache-stability-guard hook ---
+# 在 hooks.PreToolUse 里查/加/删 一个 command 含本 hook 的 matcher 项 (只动自己加的, 幂等)
+function Test-GuardMatcher {
+    param($Obj)
+    if (-not (Has-Prop $Obj "hooks")) { return $false }
+    if (-not (Has-Prop $Obj.hooks "PreToolUse")) { return $false }
+    foreach ($entry in @($Obj.hooks.PreToolUse)) {
+        if ($null -eq $entry) { continue }
+        if (Has-Prop $entry "hooks") {
+            foreach ($h in @($entry.hooks)) {
+                if ((Has-Prop $h "command") -and ($h.command -like "*$HOOK_NAME*")) { return $true }
+            }
+        }
+    }
+    return $false
+}
+
+function Install-CacheGuard {
+    Write-Host ""
+    Write-Host ">>> 安装 A 类防护 / Installing A-class protection ..." -ForegroundColor Cyan
+
+    # 1) 复制 hook 脚本
+    $src = Join-Path $ScriptDir $HOOK_NAME
+    if (-not (Test-Path $src)) {
+        Write-Host "[ERROR] 找不到 $HOOK_NAME (应与本脚本同目录)。请确认解压了全部文件。" -ForegroundColor Red
+        Write-Host "        $HOOK_NAME not found next to this script; extract ALL files from the zip." -ForegroundColor Red
+        return
+    }
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] 将复制 / would copy: $src -> $HookDest" -ForegroundColor Magenta
+    } else {
+        if (-not (Test-Path $HooksDir)) { New-Item -ItemType Directory -Path $HooksDir -Force | Out-Null }
+        Copy-Item -Path $src -Destination $HookDest -Force
+        Write-Host "[OK] hook 已复制 / copied -> $HookDest" -ForegroundColor Green
+    }
+
+    # 2) 在 settings.json 的 hooks.PreToolUse 加 matcher (幂等)
+    $obj = Ensure-SettingsObject
+    if (Test-GuardMatcher $obj) {
+        Write-Host "[--] PreToolUse 已含本防护 matcher, 跳过 (幂等)。" -ForegroundColor DarkGray
+    } else {
+        Backup-Settings $SettingsPath
+        if (-not (Has-Prop $obj "hooks")) {
+            Add-Member -InputObject $obj -MemberType NoteProperty -Name "hooks" -Value ([PSCustomObject]@{})
+        }
+        if (-not (Has-Prop $obj.hooks "PreToolUse")) {
+            Add-Member -InputObject $obj.hooks -MemberType NoteProperty -Name "PreToolUse" -Value @()
+        }
+        $newEntry = [PSCustomObject]@{
+            matcher = "Skill"
+            hooks   = @([PSCustomObject]@{ type = "command"; command = $HOOK_CMD })
+        }
+        $obj.hooks.PreToolUse = @($obj.hooks.PreToolUse) + $newEntry
+        $json = $obj | ConvertTo-Json -Depth 10
+        Write-JsonFile -Path $SettingsPath -Content $json
+        Write-Host "[OK] 已在 settings.json 的 hooks.PreToolUse 加入 Skill matcher。" -ForegroundColor Green
+    }
+
+    # 3) 写全局 CLAUDE.md 冻结块 (第2层防护; install 与 protect 都走这里)
+    Install-FreezeBlock
+
+    # 4) Windows 上提示需要 bash
+    if (-not (Get-Command bash -ErrorAction SilentlyContinue)) {
+        Write-Host "[WARN] 未检测到 bash (Git Bash)。hook 文件和配置已就绪, 但 Windows 上 hook 需要 bash 才会触发。" -ForegroundColor Yellow
+        Write-Host "       No bash found. 提醒 hook 需要 Git Bash, 装一下即可 / install Git Bash:" -ForegroundColor Yellow
+        Write-Host "         winget install --id Git.Git -e        (或 / or)" -ForegroundColor Yellow
+        Write-Host "         https://git-scm.com/download/win" -ForegroundColor Yellow
+        Write-Host "       装完无需重跑本工具; 重开 Claude Code 即生效。冻结块(第2层)不依赖 bash, 已生效。" -ForegroundColor Yellow
+    }
+}
+
+function Remove-CacheGuard {
+    Write-Host ""
+    Write-Host ">>> 卸载 A 类防护 / Removing A-class protection ..." -ForegroundColor Cyan
+    # 1) 移除 matcher
+    if (Test-Path $SettingsPath) {
+        $obj = Read-Settings $SettingsPath
+        if (Test-GuardMatcher $obj) {
+            Backup-Settings $SettingsPath
+            $kept = @()
+            foreach ($entry in @($obj.hooks.PreToolUse)) {
+                $isOurs = $false
+                if (($null -ne $entry) -and (Has-Prop $entry "hooks")) {
+                    foreach ($h in @($entry.hooks)) {
+                        if ((Has-Prop $h "command") -and ($h.command -like "*$HOOK_NAME*")) { $isOurs = $true }
+                    }
+                }
+                if (-not $isOurs) { $kept += $entry }
+            }
+            $obj.hooks.PreToolUse = @($kept)
+            $json = $obj | ConvertTo-Json -Depth 10
+            Write-JsonFile -Path $SettingsPath -Content $json
+            Write-Host "[OK] 已从 PreToolUse 移除本防护 matcher (其它 hook 保留)。" -ForegroundColor Green
+        } else {
+            Write-Host "[--] PreToolUse 里没有本防护 matcher。" -ForegroundColor DarkGray
+        }
+    }
+    # 2) 删 hook 文件
+    if (Test-Path $HookDest) {
+        if ($DryRun) { Write-Host "[DRY-RUN] 将删除 / would remove: $HookDest" -ForegroundColor Magenta }
+        else { Remove-Item -Path $HookDest -Force; Write-Host "[OK] 已删除 hook 文件 / removed: $HookDest" -ForegroundColor Green }
+    } else {
+        Write-Host "[--] hook 文件不存在, 无需删除。" -ForegroundColor DarkGray
+    }
+    Remove-FreezeBlock
+}
+
+# --- A 类防护(第2层): 全局 CLAUDE.md 冻结块 装/查/删 ---
+function Test-FreezeBlock {
+    if (-not (Test-Path $GlobalClaudeMd)) { return $false }
+    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+    return ($raw -like "*$FREEZE_START*")
+}
+
+function Install-FreezeBlock {
+    if (Test-FreezeBlock) {
+        Write-Host "[--] 全局 CLAUDE.md 已含冻结块, 跳过 (幂等)。" -ForegroundColor DarkGray
+        return
+    }
+    $block = "$FREEZE_START`r`n$FreezeBlockBody`r`n$FREEZE_END`r`n"
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] 将把冻结块追加到 / would append freeze block -> $GlobalClaudeMd" -ForegroundColor Magenta
+        return
+    }
+    if (Test-Path $GlobalClaudeMd) {
+        Backup-Settings $GlobalClaudeMd
+        $existing = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+        if ($existing -and -not $existing.EndsWith("`n")) { $existing += "`r`n" }
+        $content = $existing + "`r`n" + $block
+    } else {
+        if (-not (Test-Path $ConfigDir)) { New-Item -ItemType Directory -Path $ConfigDir -Force | Out-Null }
+        $content = $block
+    }
+    $enc = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($GlobalClaudeMd, $content, $enc)
+    Write-Host "[OK] 已写入全局 CLAUDE.md 冻结块 (对所有项目生效) -> $GlobalClaudeMd" -ForegroundColor Green
+}
+
+function Remove-FreezeBlock {
+    if (-not (Test-Path $GlobalClaudeMd)) { return }
+    if (-not (Test-FreezeBlock)) {
+        Write-Host "[--] 全局 CLAUDE.md 无冻结块, 无需删除。" -ForegroundColor DarkGray
+        return
+    }
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] 将从全局 CLAUDE.md 删除冻结块 / would remove freeze block from $GlobalClaudeMd" -ForegroundColor Magenta
+        return
+    }
+    Backup-Settings $GlobalClaudeMd
+    $raw = Get-Content -Raw -Encoding UTF8 -Path $GlobalClaudeMd
+    # 删 START..END 区间(含两 marker 及之间内容, 含紧随的空白/换行)
+    $pattern = "(?s)\s*" + [regex]::Escape($FREEZE_START) + ".*?" + [regex]::Escape($FREEZE_END) + "\r?\n?"
+    $new = [regex]::Replace($raw, $pattern, "")
+    $enc = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($GlobalClaudeMd, $new, $enc)
+    Write-Host "[OK] 已从全局 CLAUDE.md 移除冻结块 (用户其它内容保留)。" -ForegroundColor Green
+}
+
 # ============================ 动作 / ACTIONS ============================
 
 function Action-Install {
     Write-Host ""
-    Write-Host ">>> 开启 1 小时缓存 (两层都写) / Enabling 1-hour cache (both layers) ..." -ForegroundColor Cyan
+    Write-Host ">>> 一键全套: 1h 缓存 + A 类防护 / All-in-one: 1h cache + A-class protection ..." -ForegroundColor Cyan
+    Backup-Settings $SettingsPath
+    Write-SettingsKeys
+    Write-UserEnvKeys
+    Install-CacheGuard
+    Show-NextSteps
+    Show-Caveat
+}
+
+function Action-Install1h {
+    Write-Host ""
+    Write-Host ">>> 只开 1 小时缓存 (两层都写) / 1h cache only (both layers) ..." -ForegroundColor Cyan
     Backup-Settings $SettingsPath
     Write-SettingsKeys
     Write-UserEnvKeys
@@ -219,22 +434,25 @@ function Action-Install {
     Show-Caveat
 }
 
+function Action-Protect {
+    Install-CacheGuard
+    Show-NextSteps
+}
+
 function Action-InstallSettings {
     Write-Host ""
-    Write-Host ">>> 仅写 settings.json / Writing settings.json only ..." -ForegroundColor Cyan
+    Write-Host ">>> 仅写 settings.json 的 1h / Writing settings.json 1h only ..." -ForegroundColor Cyan
     Backup-Settings $SettingsPath
     Write-SettingsKeys
-    Write-Host "[--] 跳过用户环境变量 (本次只改 settings.json)。" -ForegroundColor DarkGray
-    Write-Host "     User env vars skipped (settings.json only this run)." -ForegroundColor DarkGray
+    Write-Host "[--] 跳过用户环境变量与防护 (本次只改 settings.json 的 1h)。" -ForegroundColor DarkGray
     Show-NextSteps
     Show-Caveat
 }
 
 function Action-InstallEnv {
     Write-Host ""
-    Write-Host ">>> 仅写用户环境变量 / Writing user env vars only ..." -ForegroundColor Cyan
-    Write-Host "[--] 跳过 settings.json (本次只改用户环境变量)。" -ForegroundColor DarkGray
-    Write-Host "     settings.json skipped (user env vars only this run)." -ForegroundColor DarkGray
+    Write-Host ">>> 仅写用户环境变量的 1h / Writing user env 1h only ..." -ForegroundColor Cyan
+    Write-Host "[--] 跳过 settings.json 与防护 (本次只改用户环境变量的 1h)。" -ForegroundColor DarkGray
     Write-UserEnvKeys
     Show-NextSteps
     Show-Caveat
@@ -242,28 +460,42 @@ function Action-InstallEnv {
 
 function Action-Rollback {
     Write-Host ""
-    Write-Host ">>> 回滚 (两层都撤) / Rolling back (both layers) ..." -ForegroundColor Cyan
+    Write-Host ">>> 全撤: 1h + 防护 / Rolling back everything (1h + protection) ..." -ForegroundColor Cyan
     if (Test-Path $SettingsPath) { Backup-Settings $SettingsPath }
     [void](Remove-SettingsKeys)
     Remove-UserEnvKeys
+    Remove-CacheGuard
+    Show-RollbackTail
+}
+
+function Action-Rollback1h {
+    Write-Host ""
+    Write-Host ">>> 只回滚 1h (两层) / Rolling back 1h (both layers) ..." -ForegroundColor Cyan
+    if (Test-Path $SettingsPath) { Backup-Settings $SettingsPath }
+    [void](Remove-SettingsKeys)
+    Remove-UserEnvKeys
+    Write-Host "[--] 防护保留 (本次只回滚 1h)。" -ForegroundColor DarkGray
+    Show-RollbackTail
+}
+
+function Action-Unprotect {
+    Remove-CacheGuard
     Show-RollbackTail
 }
 
 function Action-RollbackSettings {
     Write-Host ""
-    Write-Host ">>> 回滚 settings.json / Rolling back settings.json ..." -ForegroundColor Cyan
+    Write-Host ">>> 回滚 settings.json 的 1h / Rolling back settings.json 1h ..." -ForegroundColor Cyan
     if (Test-Path $SettingsPath) { Backup-Settings $SettingsPath }
     [void](Remove-SettingsKeys)
-    Write-Host "[--] 跳过用户环境变量 (本次只回滚 settings.json)。" -ForegroundColor DarkGray
-    Write-Host "     User env vars left as-is (settings.json only this run)." -ForegroundColor DarkGray
+    Write-Host "[--] 用户环境变量与防护保留 (本次只回滚 settings.json 的 1h)。" -ForegroundColor DarkGray
     Show-RollbackTail
 }
 
 function Action-RollbackEnv {
     Write-Host ""
-    Write-Host ">>> 回滚用户环境变量 / Rolling back user env vars ..." -ForegroundColor Cyan
-    Write-Host "[--] 跳过 settings.json (本次只回滚用户环境变量)。" -ForegroundColor DarkGray
-    Write-Host "     settings.json left as-is (user env vars only this run)." -ForegroundColor DarkGray
+    Write-Host ">>> 回滚用户环境变量的 1h / Rolling back user env 1h ..." -ForegroundColor Cyan
+    Write-Host "[--] settings.json 与防护保留 (本次只回滚用户环境变量的 1h)。" -ForegroundColor DarkGray
     Remove-UserEnvKeys
     Show-RollbackTail
 }
@@ -273,6 +505,7 @@ function Action-Status {
     Write-Host "--- settings.json ($SettingsPath) ---" -ForegroundColor Cyan
     $settingsHas1h = $false
     $settingsHas5m = $false
+    $guardOn = $false
     if (Test-Path $SettingsPath) {
         $obj = Read-Settings $SettingsPath
         if (Has-Prop $obj "env") {
@@ -286,6 +519,7 @@ function Action-Status {
         } else {
             Write-Host "  (无 env 块 / no env block)"
         }
+        $guardOn = (Test-GuardMatcher $obj)
     } else {
         Write-Host "  (文件不存在 / file does not exist)"
     }
@@ -302,28 +536,40 @@ function Action-Status {
     $envHas5m = ($ue5 -eq "1")
 
     Write-Host ""
-    # 判定 + 后果说明
+    Write-Host "--- A 类防护 / A-class protection ---" -ForegroundColor Cyan
+    $hookFile = (Test-Path $HookDest)
+    $freezeOn = (Test-FreezeBlock)
+    Write-Host ("  hook 文件 / file:      " + $(if ($hookFile) { "存在 / present ($HookDest)" } else { "(未安装/not installed)" }))
+    Write-Host ("  PreToolUse matcher:   " + $(if ($guardOn) { "已接入 / wired" } else { "(未接入/not wired)" }))
+    Write-Host ("  全局 CLAUDE.md 冻结块: " + $(if ($freezeOn) { "已写入 / present ($GlobalClaudeMd)" } else { "(未写入/not present)" }))
+
+    Write-Host ""
+    # 1h 判定
     if ($settingsHas1h -and $envHas1h) {
-        Write-Host "判定 / VERDICT: 1h 缓存已启用 (两层都设) / ACTIVE (both layers)。" -ForegroundColor Green
-        Write-Host "    含义: 桌面版和从终端启动的 Claude Code 都会发出 ttl:`"1h`"。重启后生效。" -ForegroundColor DarkGray
-        Write-Host "    Meaning: both desktop and terminal-launched Claude Code will send ttl:`"1h`". Takes effect after restart." -ForegroundColor DarkGray
+        Write-Host "判定(1h) / VERDICT(1h): 已启用 (两层都设) / ACTIVE (both layers)。" -ForegroundColor Green
     } elseif ($settingsHas1h) {
-        Write-Host "判定 / VERDICT: settings.json 已启用 1h (对桌面版 + CLI 通常足够) / ACTIVE (settings.json)。" -ForegroundColor Green
-        Write-Host "    含义: 桌面版应已 1h; CLI 也会读 settings.json, 通常照样 1h。" -ForegroundColor DarkGray
-        Write-Host "    Meaning: desktop should be 1h; CLI also reads settings.json, so it likely is 1h too." -ForegroundColor DarkGray
+        Write-Host "判定(1h) / VERDICT(1h): settings.json 已启用 (桌面版+CLI 通常足够) / ACTIVE (settings.json)。" -ForegroundColor Green
     } elseif ($envHas1h) {
-        Write-Host "判定 / VERDICT: 仅用户环境变量启用 / PARTIAL (env only)。" -ForegroundColor Yellow
-        Write-Host "    含义: 从终端启动的 Claude Code 应已 1h; 桌面版可能不读用户环境变量, 仍是 5 分钟。" -ForegroundColor DarkGray
-        Write-Host "    Meaning: terminal-launched Claude Code should be 1h; the desktop app likely won't read user env vars, so it may still be 5min." -ForegroundColor DarkGray
+        Write-Host "判定(1h) / VERDICT(1h): 仅用户环境变量 / PARTIAL (env only)。桌面版可能仍 5min。" -ForegroundColor Yellow
     } else {
-        Write-Host "判定 / VERDICT: 未启用 / NOT enabled。" -ForegroundColor Red
-        Write-Host "    含义: 两层都没设, 缓存 TTL 仍是默认 5 分钟。运行 Install 即可。" -ForegroundColor DarkGray
-        Write-Host "    Meaning: neither layer is set; cache TTL stays at the default 5 minutes. Run Install to fix." -ForegroundColor DarkGray
+        Write-Host "判定(1h) / VERDICT(1h): 未启用 / NOT enabled。TTL 仍是默认 5 分钟。" -ForegroundColor Red
     }
+    # 防护判定
+    if ($hookFile -and $guardOn) {
+        Write-Host "判定(防护) / VERDICT(protect): 已启用 / ACTIVE。中途切 MCP / 首次 mcp__ 会收到非阻断提醒。" -ForegroundColor Green
+        if (-not (Get-Command bash -ErrorAction SilentlyContinue)) {
+            Write-Host "    注意: 未检测到 bash, Windows 上 hook 需 Git Bash 才会真正触发。" -ForegroundColor Yellow
+        }
+    } elseif ($hookFile -or $guardOn) {
+        Write-Host "判定(防护) / VERDICT(protect): 不完整 / PARTIAL (文件或 matcher 缺一)。重跑 install 或 protect 修复。" -ForegroundColor Yellow
+    } else {
+        Write-Host "判定(防护) / VERDICT(protect): 未启用 / NOT enabled。运行 Install ALL 或 Protect only。" -ForegroundColor Red
+    }
+
     if ($settingsHas5m -or $envHas5m) {
         Write-Host ""
         Write-Host "注意 / NOTE: $VAR_5M 已设 (settings=$settingsHas5m, env=$envHas5m), 会强制回退到 5 分钟!" -ForegroundColor Red
-        Write-Host "    用菜单 [8] Force-5m 关闭。/ Use menu [8] Force-5m to turn it off." -ForegroundColor Red
+        Write-Host "    用 Customized Rollback -> Force-5m 关闭。/ Use Customized Rollback -> Force-5m." -ForegroundColor Red
     }
 }
 
@@ -340,7 +586,6 @@ function Action-Toggle5m {
     $isOn = ($ue5 -eq "1") -or $settingsHas5m
 
     if ($isOn) {
-        # 关 / turn OFF
         Set-UserEnv $VAR_5M $null
         if (Test-Path $SettingsPath) {
             $obj = Read-Settings $SettingsPath
@@ -352,7 +597,6 @@ function Action-Toggle5m {
         }
         Write-Host "[OFF] $VAR_5M 已关闭, 恢复 1h (若已安装)。" -ForegroundColor Green
     } else {
-        # 开 / turn ON
         Set-UserEnv $VAR_5M "1"
         if (Test-Path $SettingsPath) {
             $obj = Read-Settings $SettingsPath
@@ -362,7 +606,7 @@ function Action-Toggle5m {
             Write-JsonFile -Path $SettingsPath -Content ($obj | ConvertTo-Json -Depth 10)
         }
         Write-Host "[ON] $VAR_5M 已开启 = 强制 5 分钟 (覆盖 1h, 仅用于对比测试)。" -ForegroundColor Yellow
-        Write-Host "     再点一次菜单 [8] 即可关闭。" -ForegroundColor Yellow
+        Write-Host "     再运行一次 Force-5m 即可关闭。" -ForegroundColor Yellow
     }
     Write-Host "重开终端 / 重启桌面版 后生效。" -ForegroundColor DarkGray
 }
@@ -370,10 +614,8 @@ function Action-Toggle5m {
 function Show-NextSteps {
     Write-Host ""
     Write-Host "下一步 / NEXT STEPS:" -ForegroundColor Yellow
-    Write-Host "  即便本次只改了一层, 也建议两边都重启一次, 避免遗留进程读到旧值。" -ForegroundColor Yellow
-    Write-Host "  Even if you only touched one layer this run, restart BOTH to avoid stale processes." -ForegroundColor Yellow
     Write-Host "  CLI:     关掉当前终端, 新开一个再用 claude (所有终端最好都关一遍)。" -ForegroundColor Yellow
-    Write-Host "           Close this terminal (ideally close ALL of them), open a NEW one." -ForegroundColor Yellow
+    Write-Host "           Close this terminal (ideally close ALL), open a NEW one." -ForegroundColor Yellow
     Write-Host "  桌面版:  托盘图标右键 -> 完全退出 (不是只关窗口), 再重新打开。" -ForegroundColor Yellow
     Write-Host "  Desktop: Tray icon -> Quit completely (not just close window), then reopen." -ForegroundColor Yellow
 }
@@ -381,16 +623,17 @@ function Show-NextSteps {
 function Show-Caveat {
     Write-Host ""
     Write-Host "免责 / CAVEAT:" -ForegroundColor DarkYellow
-    Write-Host "  本工具只保证 Claude Code 发出 ttl:`"1h`"。是否真按 1h 缓存/计费取决于上游:" -ForegroundColor DarkYellow
+    Write-Host "  1h 部分只保证 Claude Code 发出 ttl:`"1h`"。是否真按 1h 缓存/计费取决于上游:" -ForegroundColor DarkYellow
     Write-Host "  官方 API / Bedrock / Vertex 遵守; 第三方中转站需自行确认是否接受 ttl 字段。" -ForegroundColor DarkYellow
-    Write-Host "  This only makes Claude Code SEND ttl:`"1h`". Whether 1h is honored depends on" -ForegroundColor DarkYellow
-    Write-Host "  your upstream (official API yes; third-party relays: check their docs)." -ForegroundColor DarkYellow
+    Write-Host "  A 类防护解决的是「自致」prefix 失配; 若中转站在透传层改请求(B类), 本工具管不了。" -ForegroundColor DarkYellow
+    Write-Host "  1h only makes Claude Code SEND ttl:`"1h`" (honored depends on upstream). A-class" -ForegroundColor DarkYellow
+    Write-Host "  hardening fixes self-caused invalidation; relay-side (B-class) rewrites are out of scope." -ForegroundColor DarkYellow
 }
 
 function Show-RollbackTail {
     Write-Host ""
-    Write-Host "回滚完成。重开终端 / 完全退出并重开桌面版 后生效。" -ForegroundColor Yellow
-    Write-Host "Rollback done. Relaunch terminal / fully quit+reopen the desktop app to take effect." -ForegroundColor Yellow
+    Write-Host "完成。重开终端 / 完全退出并重开桌面版 后生效。" -ForegroundColor Yellow
+    Write-Host "Done. Relaunch terminal / fully quit+reopen the desktop app to take effect." -ForegroundColor Yellow
 }
 
 # ============================ 菜单 / MENU ============================
@@ -398,44 +641,56 @@ function Show-RollbackTail {
 function Show-Menu {
     Write-Host ""
     Write-Host "==================================================" -ForegroundColor Cyan
-    Write-Host " Claude Code 1h Prompt Cache Toolkit  $VERSION" -ForegroundColor Cyan
+    Write-Host " Claude Code Cache Toolkit  $VERSION" -ForegroundColor Cyan
+    Write-Host " 一键 1h 缓存 + 防 cache 脱靶 / 1h cache + anti-invalidation" -ForegroundColor Cyan
     if ($DryRun) { Write-Host " [DRY-RUN 模式: 不会真正写盘 / no changes written]" -ForegroundColor Magenta }
     Write-Host "==================================================" -ForegroundColor Cyan
     Write-Host " 配置文件 / config: $SettingsPath"
     Write-Host ""
-    Write-Host "  [1] Install (both)                两层都写 (推荐)"
-    Write-Host "      `-> 一键搞定, 桌面版和终端两边都用 1h 缓存"
-    Write-Host "      `-> One-click: enable 1h cache for both desktop and terminal."
+    Write-Host "  [1] Install ALL                   1h 缓存 + A 类防护 (推荐)"
+    Write-Host "      `-> 一键搞定: 开 1 小时缓存, 并防止缓存被中途重写"
+    Write-Host "      `-> One-click: 1h cache + protect it from mid-session invalidation."
     Write-Host ""
-    Write-Host "  [2] Install settings.json only    只写 settings.json"
-    Write-Host "      `-> 只让桌面版的 Claude Code 用 1h 缓存, 不动系统环境变量"
-    Write-Host "      `-> Enable 1h for desktop Claude only; leave system env vars alone."
+    Write-Host "  [2] Rollback ALL                  全撤 (回到默认 5 分钟, 卸防护)"
+    Write-Host "      `-> 一键还原所有改动"
+    Write-Host "      `-> One-click revert of everything."
     Write-Host ""
-    Write-Host "  [3] Install user env vars only    只写用户环境变量"
-    Write-Host "      `-> 只让从终端启动的 Claude Code 用 1h, 不改配置文件"
-    Write-Host "      `-> Enable 1h for terminal-launched Claude only; don't touch the config."
+    Write-Host "  [3] Status                        查看当前状态 (1h + 防护)"
+    Write-Host "      `-> 看 1h 和防护各自启用了没"
+    Write-Host "      `-> Check whether 1h and protection are each active."
     Write-Host ""
-    Write-Host "  [4] Status                        查看当前状态"
-    Write-Host "      `-> 看现在是不是 1h, 哪一层启用了"
-    Write-Host "      `-> Check whether 1h is on and which layer enabled it."
+    Write-Host "  [4] Customized Install >          自定义安装 (进二级菜单)"
+    Write-Host "      `-> 只开 1h / 只装防护 / 只改某一层"
+    Write-Host "      `-> Pick one: 1h only / protect only / one layer only."
     Write-Host ""
-    Write-Host "  [5] Rollback (both)               两层都回滚 (回到默认 5 分钟)"
-    Write-Host "      `-> 一键还原, 把所有改动撤掉, 回到默认 5 分钟"
-    Write-Host "      `-> One-click revert: undo everything, back to the default 5 minutes."
-    Write-Host ""
-    Write-Host "  [6] Rollback settings.json only   只回滚 settings.json"
-    Write-Host "      `-> 只撤掉对桌面版的 1h, 用户环境变量保留"
-    Write-Host "      `-> Undo the desktop 1h only; keep user env vars as they are."
-    Write-Host ""
-    Write-Host "  [7] Rollback user env vars only   只回滚用户环境变量"
-    Write-Host "      `-> 只撤掉对终端的 1h, 配置文件保留"
-    Write-Host "      `-> Undo the terminal 1h only; keep the config file as it is."
-    Write-Host ""
-    Write-Host "  [8] Force-5m                      开关强制 5 分钟 (对比测试)"
-    Write-Host "      `-> 进阶: 强行把 TTL 拉回 5 分钟做对比, 不影响 1h 配置本身"
-    Write-Host "      `-> Advanced: force TTL back to 5min for A/B testing; doesn't undo your 1h config."
+    Write-Host "  [5] Customized Rollback >         自定义回滚 (进二级菜单)"
+    Write-Host "      `-> 只回 1h / 只卸防护 / 只撤某一层 / Force-5m"
+    Write-Host "      `-> Pick one: 1h / protect / one layer / Force-5m."
     Write-Host ""
     Write-Host "  [Q] Quit                          退出"
+    Write-Host ""
+}
+
+function Show-CustomInstallMenu {
+    Write-Host ""
+    Write-Host "----- Customized Install / 自定义安装 -----" -ForegroundColor Cyan
+    Write-Host "  [a] 1h only                  只开 1 小时缓存 (两层)"
+    Write-Host "  [b] Protect only             只装 A 类防护 (hook)"
+    Write-Host "  [c] settings.json 1h only    只写 settings.json 的 1h"
+    Write-Host "  [d] user env 1h only         只写用户环境变量的 1h"
+    Write-Host "  [x] Back                     返回上级"
+    Write-Host ""
+}
+
+function Show-CustomRollbackMenu {
+    Write-Host ""
+    Write-Host "----- Customized Rollback / 自定义回滚 -----" -ForegroundColor Cyan
+    Write-Host "  [a] Rollback 1h only         只回滚 1h (两层)"
+    Write-Host "  [b] Unprotect only           只卸 A 类防护"
+    Write-Host "  [c] Rollback settings 1h     只回滚 settings.json 的 1h"
+    Write-Host "  [d] Rollback env 1h          只回滚用户环境变量的 1h"
+    Write-Host "  [e] Force-5m (toggle)        开关强制 5 分钟 (对比测试)"
+    Write-Host "  [x] Back                     返回上级"
     Write-Host ""
 }
 
@@ -443,10 +698,14 @@ function Show-Menu {
 if ($Action -ne "") {
     switch ($Action.ToLower()) {
         "install"           { Action-Install }
+        "install-1h"        { Action-Install1h }
+        "protect"           { Action-Protect }
         "install-settings"  { Action-InstallSettings }
         "install-env"       { Action-InstallEnv }
         "status"            { Action-Status }
         "rollback"          { Action-Rollback }
+        "rollback-1h"       { Action-Rollback1h }
+        "unprotect"         { Action-Unprotect }
         "rollback-settings" { Action-RollbackSettings }
         "rollback-env"      { Action-RollbackEnv }
         "force5m"           { Action-Toggle5m }
@@ -460,13 +719,41 @@ while ($true) {
     $choice = (Read-Host "请选择 / Choose").Trim().ToUpper()
     switch ($choice) {
         "1" { Action-Install }
-        "2" { Action-InstallSettings }
-        "3" { Action-InstallEnv }
-        "4" { Action-Status }
-        "5" { Action-Rollback }
-        "6" { Action-RollbackSettings }
-        "7" { Action-RollbackEnv }
-        "8" { Action-Toggle5m }
+        "2" { Action-Rollback }
+        "3" { Action-Status }
+        "4" {
+            $sub = $true
+            while ($sub) {
+                Clear-Host
+                Show-CustomInstallMenu
+                $c2 = (Read-Host "请选择 / Choose").Trim().ToLower()
+                switch ($c2) {
+                    "a" { Action-Install1h }
+                    "b" { Action-Protect }
+                    "c" { Action-InstallSettings }
+                    "d" { Action-InstallEnv }
+                    "x" { $sub = $false }
+                    default { Write-Host "无效选择 / invalid: $c2" -ForegroundColor Red }
+                }
+            }
+        }
+        "5" {
+            $sub = $true
+            while ($sub) {
+                Clear-Host
+                Show-CustomRollbackMenu
+                $c2 = (Read-Host "请选择 / Choose").Trim().ToLower()
+                switch ($c2) {
+                    "a" { Action-Rollback1h }
+                    "b" { Action-Unprotect }
+                    "c" { Action-RollbackSettings }
+                    "d" { Action-RollbackEnv }
+                    "e" { Action-Toggle5m }
+                    "x" { $sub = $false }
+                    default { Write-Host "无效选择 / invalid: $c2" -ForegroundColor Red }
+                }
+            }
+        }
         "Q" { Write-Host "再见 / Bye."; break }
         default { Write-Host "无效选择 / invalid choice: $choice" -ForegroundColor Red }
     }

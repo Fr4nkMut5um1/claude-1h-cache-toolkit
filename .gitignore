@@ -2,3 +2,5 @@
 *.zip
 # 用户运行时产生的备份
 settings.json.bak.*
+# 群友 patch 学习资料，仅本地参考，不发布
+Reference/

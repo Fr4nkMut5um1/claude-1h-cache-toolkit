@@ -1,7 +1,7 @@
-# Claude Code 1h Prompt Cache Toolkit
+# Claude Code Cache Toolkit · one-click 1h cache + keep the cache from being invalidated
 
 <p align="center">
-  <img src="assets/banner.jpg" alt="Claude Code 1h Cache Toolkit" width="180">
+  <img src="assets/banner.jpg" alt="Claude Code Cache Toolkit" width="180">
 </p>
 
 <p align="center">
@@ -13,7 +13,12 @@
 
 > 🌐 **Chinese version (中文): [README.md](README.md)**
 >
-> 🤖 **Installing with AI / Claude Code?** Drag the whole zip into Claude Code and let it read [AGENTS.md](AGENTS.md) — it will do everything automatically.
+<p align="center">
+  <strong>🤖 Easiest way to install ↓</strong>
+</p>
+
+> ## 🤖 Install with AI / Claude Code (highly recommended)
+> **Drag the whole zip into Claude Code and let it read [AGENTS.md](AGENTS.md) — it does everything automatically**: enable 1h cache + install protection + write the freeze block, in one step, no manual work.
 
 > ## ⚠️ IMPORTANT NOTICE
 >
@@ -29,13 +34,30 @@
 
 ## What is this?
 
-By default Claude Code's prompt cache lives only **5 minutes**. In long sessions the cache keeps expiring and getting rewritten, wasting tokens (a cache *write* costs ~10× a cache *read*). This tool switches the TTL to **1 hour**, cutting cost on long coding/chat sessions.
+By default Claude Code's prompt cache lives only **5 minutes**. In long sessions the cache keeps expiring and getting rewritten, wasting tokens (a cache *write* costs ~10× a cache *read*). This tool does two complementary things, **in one click**:
 
-How it works (two layers, belt-and-suspenders):
-1. Writes `ENABLE_PROMPT_CACHING_1H=1` into the `env` block of your `~/.claude/settings.json`. Claude Code merges that into its process env at startup — **the reliable layer; works for both the CLI and the desktop app.**
-2. Also sets a user-level env var (Windows) / appends an export to your shell rc (Mac/Linux) as a second fallback layer (covers processes launched from a terminal).
+1. **Enable 1-hour caching** — switch the TTL from 5m to 1h (extend cache lifetime).
+2. **Keep the cache from being invalidated (A-class prefix-invalidation hardening)** — stop the self-caused actions that silently rebuild the cache mid-session.
+
+### What is "cache invalidation" (A-class prefix invalidation)?
+
+Prompt caching is a **prefix match**: the cache key is the exact bytes of the rendered prompt up to a breakpoint, in render order `tools → system → messages`. **A single byte change in the prefix invalidates everything after it — the whole thing is re-billed at full price.** Tools render at position 0, so **changing the tool list is the most destructive** (all three tiers rebuild).
+
+> ⚠️ **Key point**: a cache rebuilt mid-session = **prefix invalidation, independent of TTL**. 1h only controls how long the cache lives; once the prefix changes, the cache is gone. So 1h alone isn't enough — you also need to **freeze the prefix**.
+
+The most common self-caused (A-class) invalidators this tool guards against:
+- **Toggling / switching MCP mid-session** (tool list changes → tools prefix changes → full rebuild). This tool installs a **non-blocking reminder hook** that warns you on "MCP toggle-style skills" or the "first mcp__* tool use in a session."
+- **Switching model mid-session / editing CLAUDE.md·memory·settings mid-session / too many tool calls in one turn.** `Install ALL` **automatically writes a freeze block into the global `~/.claude/CLAUDE.md`** (marker-wrapped, idempotent, applies to all projects) to discipline these — no manual step. If you'd rather have it *project-level*, paste `example-CLAUDE-block.md` into a specific project's CLAUDE.md instead.
+
+> Note: this guards against *self-caused* (A-class) invalidation. If you use a third-party relay that rewrites the upstream request at the **pass-through layer** (B-class), this tool can't help — that needs wire capture + switching relays.
+
+### How 1h works (two layers, belt-and-suspenders)
+
+1. Writes `ENABLE_PROMPT_CACHING_1H=1` into the `env` block of `~/.claude/settings.json` — merged into the process env at startup; **works for both CLI and desktop.**
+2. Also sets a user-level env var (Windows) / appends an export to your shell rc (Mac/Linux) as a second fallback layer.
 
 ✅ No admin/root · no Node.js · no binary patching · survives Claude Code updates.
+> On Windows the protection hook needs bash (Git Bash) to fire; the installer detects and warns.
 
 ---
 
@@ -91,26 +113,38 @@ Then type `1`. JSON is edited with the system `python3` (falls back to `perl` if
 
 ---
 
-## Fine-grained install (v1.1.0+, advanced)
+## Menu structure (v1.2.0)
 
-If you'd rather **not touch both layers** — e.g. you don't want to pollute user env vars, your `settings.json` lives on a synced drive, or company policy forbids changing user env — v1.1.0 adds finer options to the menu:
+The top level has just 6 items; fine-grained options live in two submenus:
 
-| Option | Touches | Affects | Use when |
-|---|---|---|---|
-| `1) Install (both)` | settings.json **+** user env vars / shell rc | Desktop + terminal | **Default, recommended** — belt and suspenders |
-| `2) Install settings.json only` | settings.json only | Desktop (CLI usually reads it too) | Don't want to touch user env |
-| `3) Install user env vars only` (Windows)<br>`3) Install shell rc only` (Mac/Linux) | User env vars / shell rc only | Terminal-launched Claude Code only | Don't want to touch settings.json |
+```
+[1] Install ALL            1h cache + A-class protection (recommended)
+[2] Rollback ALL           revert everything (back to 5m + remove protection)
+[3] Status                 1h + protection (two verdicts)
+[4] Customized Install >   submenu: 1h only / protect only / settings only / env only
+[5] Customized Rollback >  submenu: 1h / unprotect / settings / env / Force-5m
+[Q] Quit
+```
 
-Rollback mirrors this (`5/6/7`); Force-5m moves to `8`. Non-interactive: `-Action install-settings` / `install-env` / `rollback-settings` / `rollback-env` (Windows), or the same names as subcommands (Mac/Linux).
+Don't want to touch both 1h layers (avoid polluting user env, synced `settings.json`, corporate policy)? Use `Customized Install`:
 
-**Option 1 is still recommended** unless you have a specific reason to pick another.
+| Submenu item | Touches | Affects |
+|---|---|---|
+| 1h only | settings.json **+** user env / shell rc 1h | Desktop + terminal |
+| Protect only | A-class protection hook only | Guards tool-list-changing actions |
+| settings.json 1h only | settings.json 1h only | Desktop (CLI usually too) |
+| user env / shell rc 1h only | env / shell rc 1h only | Terminal-launched Claude only |
+
+Non-interactive (for agents, flat — all kept): `-Action install` / `install-1h` / `protect` / `unprotect` / `install-settings` / `install-env` / `rollback` / `rollback-1h` / `rollback-settings` / `rollback-env` / `force5m` (Windows), or the same names as subcommands (Mac/Linux).
+
+**`[1] Install ALL` is recommended** (1h + protection in one click) unless you have a specific reason to pick another.
 
 ---
 
 ## Verify
 
 **Option A (recommended, zero deps):**
-Run the installer again, choose `2) Status`, check the **VERDICT** line says `ACTIVE`.
+Run the installer again, choose `[3] Status`, check both **VERDICT** lines (`VERDICT(1h)` and `VERDICT(protect)`) say `ACTIVE`.
 
 **Option B (optional, needs Node.js):**
 Capture the wire request and check for `ttl:"1h"`.
@@ -126,9 +160,9 @@ If the proxy prints `1h PRESENT ✅`, you're confirmed. A `401` is normal (token
 
 ## Rollback
 
-Run the installer → choose `5) Rollback (both)` (was `3` in v1.0.0). It removes the key from `settings.json` and clears the env var / shell rc line. Every write is preceded by an automatic backup `settings.json.bak.<timestamp>`.
+Run the installer → choose `[2] Rollback ALL`: removes the 1h key from `settings.json` + env var / shell rc line, **and removes A-class protection** (drops the PreToolUse matcher + deletes the hook file). Every write is preceded by an automatic backup `settings.json.bak.<timestamp>`.
 
-Want to undo only one layer? Pick `6) Rollback settings.json only` or `7) Rollback user env vars only` (Mac/Linux: `Rollback shell rc only`).
+Want to undo only part? Use `[5] Customized Rollback`: 1h only / unprotect / settings.json only / env only / Force-5m. Unprotect only drops the matcher this tool added — **your other hooks are untouched**.
 
 ---
 
@@ -150,7 +184,7 @@ In most cases the `-ExecutionPolicy Bypass` inside the `.bat` already gets aroun
 Use another port: `CACHE_TEST_PORT=8799 node verify-1h-cache.js`, and change `127.0.0.1:8799` in the request accordingly.
 
 **Q: Set it but still getting 5 minutes?**
-Check whether `FORCE_PROMPT_CACHING_5M` is also set (it has top priority and overrides 1h) — turn it off via menu `8) Force-5m` (was `4` in v1.0.0). Also confirm your upstream actually honors `ttl` (see "One honest caveat" above).
+Check whether `FORCE_PROMPT_CACHING_5M` is also set (it has top priority and overrides 1h) — turn it off via `[5] Customized Rollback → Force-5m`. Also confirm your upstream actually honors `ttl` (see "One honest caveat" above).
 
 ---
 
@@ -160,7 +194,7 @@ This tool only touches `ENABLE_PROMPT_CACHING_1H` by default. For reference:
 
 | Variable | Effect |
 |---|---|
-| `FORCE_PROMPT_CACHING_5M` | Forces 5m, **overrides** 1h (highest priority). Toggle via menu `8) Force-5m` for A/B testing. |
+| `FORCE_PROMPT_CACHING_5M` | Forces 5m, **overrides** 1h (highest priority). Toggle via `[5] Customized Rollback → Force-5m` for A/B testing. |
 | `DISABLE_PROMPT_CACHING` | Disable caching entirely |
 | `DISABLE_PROMPT_CACHING_HAIKU` / `_SONNET` / `_OPUS` / `_FABLE` | Disable caching for that model only |
 
@@ -177,6 +211,8 @@ Truthy values (lowercased, trimmed): `1` / `true` / `yes` / `on`. This tool writ
 | `install-mac-linux.sh` | macOS / Linux installer |
 | `verify-1h-cache.js` | Optional Node verify proxy |
 | `example-settings.json` | Sanitized example (don't use as-is) |
+| `cache-stability-guard.sh` | A-class protection hook source (installer copies it into `~/.claude/hooks/`) |
+| `example-CLAUDE-block.md` | Freeze-block text (installer auto-writes it into the global `~/.claude/CLAUDE.md`; use this file to paste a project-level copy instead) |
 | `AGENTS.md` | Auto-execution instructions for AI agents |
 | `README.en.md` | This file (English) |
 | `README.md` | Chinese version |
@@ -190,13 +226,15 @@ Truthy values (lowercased, trimmed): `1` / `true` / `yes` / `on`. This tool writ
 - **Never overwrites a corrupt `settings.json`** — it aborts on parse failure, leaving the original untouched.
 - **Always backs up before writing**: `settings.json.bak.<timestamp>`.
 - **Creates a minimal valid file if absent**: no `settings.json` → a clean one is created.
-- **Preserves all your other keys**: only adds/removes that one key; `theme`, `ANTHROPIC_BASE_URL`, token, etc. are kept as-is.
+- **Preserves all your other keys**: in settings.json it only adds/removes that one env key + one hook matcher; `theme`, `ANTHROPIC_BASE_URL`, token, your other hooks, etc. are kept as-is.
+- **CLAUDE.md: only the marker section is touched**: the freeze block is wrapped in `<!-- CACHE-STABILITY-GUARD START/END -->`; install/rollback only add/remove that section, leaving anything you wrote outside the markers untouched; an automatic `CLAUDE.md.bak.<timestamp>` is made before writing.
 - **Honors `CLAUDE_CONFIG_DIR`**: uses it if set, otherwise the default `~/.claude`.
 
 ---
 
 ## Changelog
 
+- **v1.2.0** (2026-06-20) — From "1h only" to "**one-click 1h + keep the cache from being invalidated**". Adds A-class prefix-invalidation hardening (non-blocking hook `cache-stability-guard.sh` + project CLAUDE.md freeze block), `protect`/`unprotect`/`install-1h`/`rollback-1h` actions, two-level menu (Customized Install / Customized Rollback). See [CHANGELOG](CHANGELOG.md).
 - **v1.1.0** (2026-06-18) — Fine-grained install/rollback (settings-only / env-only), plain-English sub-lines on every menu item, Status verdicts now include a "what this means" follow-up, unified restart guidance. Force-5m moves to `[8]`. See [CHANGELOG](CHANGELOG.md).
 - **v1.0.0** (2026-06-16) — Initial release. Windows (`.bat`+`.ps1`), macOS/Linux (`.sh`, python3 primary + perl fallback), optional Node verify proxy, separate CN/EN READMEs.
 
